@@ -1,0 +1,36 @@
+# PPPoE Hotspot
+
+目标是在 Windows 11 电脑仅通过 PPPoE 拨号上网时，用内置无线网卡开加密热点，让手机和 iPad 无需安装客户端即可自动获取地址、网关和 DNS 并上网。
+
+## 运行只读诊断
+
+第一阶段提供 `pppoe-diag`。它读取活动 PPPoE、IPv4/IPv6 默认路由、Wi-Fi 接口、WinRT 网络配置文件和经典 ICS 状态。程序使用系统自带的 Windows PowerShell，默认以普通用户运行，报告输出到终端。选择与 Windows 系统架构一致的文件，在其目录运行以下命令。ARM64 将文件名末尾的 `amd64` 换成 `arm64`。
+
+```powershell
+.\pppoe-diag-windows-amd64.exe
+.\pppoe-diag-windows-amd64.exe --json > pppoe-report.json
+.\pppoe-diag-windows-amd64.exe --simulate --json
+```
+
+`--simulate` 直接输出带标记的示例，无需访问系统网络。实况诊断不拨号、不启动热点、不发起网络连通性测试，也不修改网络配置。程序输出接口代号、路由成本、系统及无线驱动版本和状态码。接口代号仅在单份报告内有效。报告不包含 IP、MAC、GUID、接口名称、SSID、拨号账号或热点密码。
+
+- `pppoe` 来自已连接的 RAS PPPoE 会话。仅当 PPP 投影的 IPv4 地址能唯一对应本机接口时才生成接口代号。未匹配、重复匹配、重连和探测失败均保留为不确定。
+- `default_routes` 列出活动存储中的两种地址族默认路由。成本为路由度量加接口度量。更具体的路由可覆盖这些选择。检查实际客户端出口仍需实机联网实验。
+- `winrt_profiles` 分别记录已知配置文件和系统首选配置文件。同一接口可能出现两次。热点能力码反映当前 PowerShell 进程的权限和应用能力。空值表示调用未得到结果，能力码 7 通常表示缺少清单能力。需在带 `wiFiControl` 的测试应用中比较可用性。
+- `classic_ics` 列出经典 ICS 读到的已启用条目及角色。其 COM 枚举可能受进程安全上下文影响，空数组仅表示本轮未读到启用条目。单个探测不可用时保留其他结果。
+
+## 构建与本地验证
+
+使用 Go 1.26 或更新版本，无第三方模块依赖。以下命令适用于 macOS 或 Linux shell。
+
+```sh
+go test ./...
+go run ./cmd/pppoe-diag --simulate --json
+mkdir -p out
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o out/pppoe-diag-windows-amd64.exe ./cmd/pppoe-diag
+GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o out/pppoe-diag-windows-arm64.exe ./cmd/pppoe-diag
+```
+
+## 协作约定
+
+Mac 端可构建并跑离线验证。Windows 端按[实机实验与技术路线](docs/windows-validation.md)回报脱敏结果。影响联网的实验按前置状态和恢复判据单独验收。版本变更与打标签由用户触发。
