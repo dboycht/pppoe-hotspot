@@ -2,20 +2,9 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"net/netip"
-	"slices"
-)
 
-const version = "1.0.1"
-
-type probeStatus string
-
-const (
-	ok          probeStatus = "ok"
-	partial     probeStatus = "partial"
-	unavailable probeStatus = "unavailable"
-	timeout     probeStatus = "timeout"
+	"github.com/dboycht/pppoe-hotspot/internal/diagnostic"
 )
 
 type route struct {
@@ -50,68 +39,24 @@ type wireless struct {
 type inventory struct {
 	Build          uint32
 	WiFi           []wireless
-	IPv4           probeStatus
-	IPv6           probeStatus
-	Wireless       probeStatus
+	IPv4           diagnostic.ProbeStatus
+	IPv6           diagnostic.ProbeStatus
+	Wireless       diagnostic.ProbeStatus
 	Routes         []route
 	Profiles       []profile
 	Sharing        []sharing
 	RAS            []link
 	RASCode        uint32
-	RASStatus      probeStatus
-	ProfileStatus  probeStatus
-	PreferredState probeStatus
-	SharingStatus  probeStatus
+	RASStatus      diagnostic.ProbeStatus
+	ProfileStatus  diagnostic.ProbeStatus
+	PreferredState diagnostic.ProbeStatus
+	SharingStatus  diagnostic.ProbeStatus
 	Addresses      map[netip.Addr][]uint32
-	AddressStatus  probeStatus
-}
-
-type defaultRoute struct {
-	Family    uint8   `json:"family"`
-	Interface string  `json:"interface"`
-	Cost      *uint64 `json:"cost"`
-}
-
-type linkReport struct {
-	Interface string `json:"interface,omitempty"`
-	Mapping   string `json:"mapping"`
-	Error     uint32 `json:"windows_error,omitempty"`
-}
-
-type profileReport struct {
-	Interface    string `json:"interface,omitempty"`
-	Preferred    bool   `json:"preferred"`
-	Connectivity *uint8 `json:"connectivity_code"`
-	Capability   *uint8 `json:"shell_tethering_capability_code"`
-}
-
-type sharingReport struct {
-	Interface string `json:"interface,omitempty"`
-	Role      string `json:"role"`
-}
-
-type wirelessReport struct {
-	Interface     string `json:"interface"`
-	Physical      bool   `json:"physical"`
-	DriverVersion string `json:"driver_version,omitempty"`
-}
-
-type report struct {
-	Version          string                 `json:"version"`
-	Simulated        bool                   `json:"simulated"`
-	WindowsBuild     uint32                 `json:"windows_build,omitempty"`
-	Probes           map[string]probeStatus `json:"probes"`
-	RASCode          uint32                 `json:"ras_windows_error,omitempty"`
-	PPPoE            []linkReport           `json:"pppoe"`
-	WiFi             []wirelessReport       `json:"wifi"`
-	DefaultRoutes    []defaultRoute         `json:"default_routes"`
-	Profiles         []profileReport        `json:"winrt_profiles"`
-	Sharing          []sharingReport        `json:"classic_ics"`
-	PPPoEIPv4Default string                 `json:"pppoe_ipv4_default"`
+	AddressStatus  diagnostic.ProbeStatus
 }
 
 func matchInterface(address netip.Addr, in inventory) (uint32, string) {
-	if !address.IsValid() || address.IsUnspecified() || in.AddressStatus != ok {
+	if !address.IsValid() || address.IsUnspecified() || in.AddressStatus != diagnostic.OK {
 		return 0, "unknown"
 	}
 	matches := in.Addresses[address]
@@ -124,50 +69,26 @@ func matchInterface(address netip.Addr, in inventory) (uint32, string) {
 	return 0, "unmatched"
 }
 
-func validStatus(status probeStatus) probeStatus {
+func validStatus(status diagnostic.ProbeStatus) diagnostic.ProbeStatus {
 	switch status {
-	case ok, partial, unavailable, timeout:
+	case diagnostic.OK, diagnostic.Partial, diagnostic.Unavailable, diagnostic.Timeout:
 		return status
 	default:
-		return unavailable
+		return diagnostic.Unavailable
 	}
 }
 
-func driverVersion(value string) string {
-	if len(value) == 0 || len(value) > 32 {
-		return ""
-	}
-	parts := 1
-	digits := 0
-	for _, char := range value {
-		switch {
-		case char >= '0' && char <= '9':
-			digits++
-		case char == '.' && digits > 0:
-			parts++
-			digits = 0
-		default:
-			return ""
-		}
-	}
-	if parts < 2 || parts > 4 || digits == 0 {
-		return ""
-	}
-	return value
-}
-
-func buildReport(in inventory, simulated bool) report {
-	out := report{
-		Version: version, Simulated: simulated, WindowsBuild: in.Build, RASCode: in.RASCode,
-		PPPoE: []linkReport{}, WiFi: []wirelessReport{}, DefaultRoutes: []defaultRoute{},
-		Profiles: []profileReport{}, Sharing: []sharingReport{}, PPPoEIPv4Default: "unknown",
-		Probes: map[string]probeStatus{
-			"ras_pppoe": validStatus(in.RASStatus), "ipv4_address_match": validStatus(in.AddressStatus),
-			"wifi_inventory": validStatus(in.Wireless), "ipv4_default_routes": validStatus(in.IPv4),
-			"ipv6_default_routes": validStatus(in.IPv6), "winrt_profiles": validStatus(in.ProfileStatus),
-			"winrt_preferred_profile": validStatus(in.PreferredState), "classic_ics": validStatus(in.SharingStatus),
-		},
-	}
+func buildReport(in inventory, simulated bool) diagnostic.Report {
+	out := diagnostic.NewReport(simulated)
+	out.WindowsBuild, out.RASCode = in.Build, in.RASCode
+	out.Probes["ras_pppoe"] = validStatus(in.RASStatus)
+	out.Probes["ipv4_address_match"] = validStatus(in.AddressStatus)
+	out.Probes["wifi_inventory"] = validStatus(in.Wireless)
+	out.Probes["ipv4_default_routes"] = validStatus(in.IPv4)
+	out.Probes["ipv6_default_routes"] = validStatus(in.IPv6)
+	out.Probes["winrt_profiles"] = validStatus(in.ProfileStatus)
+	out.Probes["winrt_preferred_profile"] = validStatus(in.PreferredState)
+	out.Probes["classic_ics"] = validStatus(in.SharingStatus)
 	aliases := make(map[uint32]string)
 	alias := func(index uint32) string {
 		if index == 0 {
@@ -180,29 +101,22 @@ func buildReport(in inventory, simulated bool) report {
 		aliases[index] = name
 		return name
 	}
-	pppoe := make(map[uint32]bool)
-	allMapped := in.RASStatus == ok
 	for _, item := range in.RAS {
 		index, state := matchInterface(item.Address, in)
-		if index != 0 {
-			pppoe[index] = true
-		} else {
-			allMapped = false
-		}
-		out.PPPoE = append(out.PPPoE, linkReport{alias(index), state, item.Error})
+		out.PPPoE = append(out.PPPoE, diagnostic.LinkReport{Interface: alias(index), Mapping: state, Error: item.Error})
 	}
 	for _, item := range in.WiFi {
 		if item.Index != 0 {
-			out.WiFi = append(out.WiFi, wirelessReport{alias(item.Index), item.Physical, driverVersion(item.DriverVersion)})
+			out.WiFi = append(out.WiFi, diagnostic.WirelessReport{Interface: alias(item.Index), Physical: item.Physical, DriverVersion: diagnostic.DriverVersion(item.DriverVersion)})
 		}
 	}
 	for _, item := range in.Routes {
 		if item.Index != 0 && (item.Family == 4 || item.Family == 6) {
-			out.DefaultRoutes = append(out.DefaultRoutes, defaultRoute{item.Family, alias(item.Index), item.Metric})
+			out.DefaultRoutes = append(out.DefaultRoutes, diagnostic.DefaultRoute{Family: item.Family, Interface: alias(item.Index), Cost: item.Metric})
 		}
 	}
 	for _, item := range in.Profiles {
-		out.Profiles = append(out.Profiles, profileReport{alias(item.Index), item.Preferred, item.Connectivity, item.Capability})
+		out.Profiles = append(out.Profiles, diagnostic.ProfileReport{Interface: alias(item.Index), Preferred: item.Preferred, Connectivity: item.Connectivity, Capability: item.Capability})
 	}
 	for _, item := range in.Sharing {
 		role := "unknown"
@@ -212,59 +126,8 @@ func buildReport(in inventory, simulated bool) report {
 		case 1:
 			role = "private"
 		}
-		out.Sharing = append(out.Sharing, sharingReport{alias(item.Index), role})
+		out.Sharing = append(out.Sharing, diagnostic.SharingReport{Interface: alias(item.Index), Role: role})
 	}
-	if allMapped {
-		out.PPPoEIPv4Default = ipv4Default(in.IPv4, in.Routes, pppoe)
-	}
+	out.PPPoEIPv4Default = diagnostic.RouteEvidence(out)
 	return out
-}
-
-func ipv4Default(status probeStatus, routes []route, pppoe map[uint32]bool) string {
-	if status != ok {
-		return "unknown"
-	}
-	var best *uint64
-	var indices []uint32
-	for _, item := range routes {
-		if item.Family != 4 {
-			continue
-		}
-		if item.Metric == nil || item.Index == 0 {
-			return "unknown"
-		}
-		if best == nil || *item.Metric < *best {
-			best = item.Metric
-			indices = indices[:0]
-		}
-		if *item.Metric == *best && !slices.Contains(indices, item.Index) {
-			indices = append(indices, item.Index)
-		}
-	}
-	if len(indices) == 0 {
-		return "no_default_route"
-	}
-	for _, index := range indices {
-		if pppoe[index] {
-			if len(indices) > 1 {
-				return "pppoe_tied"
-			}
-			return "pppoe_lowest_cost"
-		}
-	}
-	return "other_interface"
-}
-
-func writeSummary(w io.Writer, r report) error {
-	_, err := fmt.Fprintf(w,
-		"PPPoE Hotspot diagnostic %s (simulated: %t)\n"+
-			"Windows build: %d\nConnected PPPoE links: %d (%s)\n"+
-			"Wi-Fi interfaces: %d (%s)\nIPv4 default-route evidence: %s\n"+
-			"WinRT profiles: %d (%s); preferred profile query: %s\n"+
-			"Enabled classic ICS entries: %d (%s)\n"+
-			"Use --json for per-interface evidence. Default-route costs do not establish client egress.\n",
-		r.Version, r.Simulated, r.WindowsBuild, len(r.PPPoE), r.Probes["ras_pppoe"],
-		len(r.WiFi), r.Probes["wifi_inventory"], r.PPPoEIPv4Default, len(r.Profiles),
-		r.Probes["winrt_profiles"], r.Probes["winrt_preferred_profile"], len(r.Sharing), r.Probes["classic_ics"])
-	return err
 }

@@ -1,53 +1,28 @@
 package main
 
 import (
+	"github.com/dboycht/pppoe-hotspot/internal/diagnostic"
+
 	"bytes"
 	"encoding/json"
-	"errors"
 	"net/netip"
-	"strings"
 	"testing"
 )
-
-func TestIPv4DefaultEvidence(t *testing.T) {
-	low, high := uint64(10), uint64(20)
-	for _, tc := range []struct {
-		name   string
-		routes []route
-		status probeStatus
-		want   string
-	}{
-		{"pppoe", []route{{11, 4, &low}, {22, 4, &high}}, ok, "pppoe_lowest_cost"},
-		{"other interface", []route{{11, 4, &high}, {22, 4, &low}}, ok, "other_interface"},
-		{"tied", []route{{11, 4, &low}, {22, 4, &low}}, ok, "pppoe_tied"},
-		{"duplicate routes on one interface", []route{{11, 4, &low}, {11, 4, &low}}, ok, "pppoe_lowest_cost"},
-		{"ipv6 does not participate", []route{{11, 4, &high}, {22, 6, &low}}, ok, "pppoe_lowest_cost"},
-		{"ipv6 only", []route{{22, 6, &low}}, ok, "no_default_route"},
-		{"missing metric", []route{{11, 4, &low}, {22, 4, nil}}, ok, "unknown"},
-		{"query failed", []route{{11, 4, &low}}, unavailable, "unknown"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := ipv4Default(tc.status, tc.routes, map[uint32]bool{11: true}); got != tc.want {
-				t.Fatalf("ipv4Default = %q; want %q", got, tc.want)
-			}
-		})
-	}
-}
 
 func TestPPPoEMappingDoesNotGuessFromDefault(t *testing.T) {
 	ip := netip.MustParseAddr("192.0.2.43")
 	for _, tc := range []struct {
 		name      string
 		addresses []uint32
-		status    probeStatus
+		status    diagnostic.ProbeStatus
 		want      string
 	}{
-		{"missing", nil, ok, "unmatched"},
-		{"ambiguous", []uint32{1234, 5678}, ok, "ambiguous"},
-		{"incomplete address provider", []uint32{1234}, partial, "unknown"},
+		{"missing", nil, diagnostic.OK, "unmatched"},
+		{"ambiguous", []uint32{1234, 5678}, diagnostic.OK, "ambiguous"},
+		{"incomplete address provider", []uint32{1234}, diagnostic.Partial, "unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			in := simulatedInventory()
+			in := testInventory()
 			in.RAS[0].Address = ip
 			in.Addresses = map[netip.Addr][]uint32{ip: tc.addresses}
 			in.AddressStatus = tc.status
@@ -60,10 +35,10 @@ func TestPPPoEMappingDoesNotGuessFromDefault(t *testing.T) {
 }
 
 func TestReportRedactionAndCorrelation(t *testing.T) {
-	in := simulatedInventory()
+	in := testInventory()
 	in.WiFi[0].DriverVersion = "SENSITIVE_DRIVER_DETAILS"
 	in.Sharing = []sharing{{1234, 0}, {5678, 1}, {0, 9}}
-	in.SharingStatus = partial
+	in.SharingStatus = diagnostic.Partial
 	in.PreferredState = "SENSITIVE_ERROR"
 	got := buildReport(in, false)
 
@@ -82,27 +57,22 @@ func TestReportRedactionAndCorrelation(t *testing.T) {
 	}
 	for _, sensitive := range []string{"192.0.2.53", "1234", "5678", "SENSITIVE"} {
 		if bytes.Contains(encoded, []byte(sensitive)) {
-			t.Fatalf("report exposed %q", sensitive)
+			t.Fatalf("Report exposed %q", sensitive)
 		}
 	}
 }
 
-func TestCLISimulationAndProbeFailure(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	failed := func() (inventory, error) { return inventory{}, errors.New("SECRET_FROM_PROVIDER") }
-	if code := run([]string{"--simulate", "--json"}, &stdout, &stderr, failed); code != 0 {
-		t.Fatalf("simulate exit %d: %s", code, &stderr)
-	}
-	var got report
-	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if !got.Simulated || got.PPPoEIPv4Default != "pppoe_lowest_cost" || got.Sharing == nil {
-		t.Fatalf("unexpected simulation: %+v", got)
-	}
-	stdout.Reset()
-	if code := run(nil, &stdout, &stderr, failed); code != 1 || stdout.Len() != 0 ||
-		strings.Contains(stderr.String(), "SECRET_FROM_PROVIDER") {
-		t.Fatalf("failed provider exit=%d stdout=%q stderr=%q", code, &stdout, &stderr)
+func testInventory() inventory {
+	address := netip.MustParseAddr("192.0.2.53")
+	low, high := uint64(25), uint64(75)
+	internet, manifestRestricted := uint8(3), uint8(7)
+	return inventory{
+		Build: 26200, RASStatus: diagnostic.OK, AddressStatus: diagnostic.OK, Wireless: diagnostic.OK,
+		IPv4: diagnostic.OK, IPv6: diagnostic.OK, ProfileStatus: diagnostic.OK,
+		PreferredState: diagnostic.OK, SharingStatus: diagnostic.OK,
+		RAS: []link{{Address: address}}, Addresses: map[netip.Addr][]uint32{address: {1234}},
+		WiFi:     []wireless{{Index: 5678, Physical: true, DriverVersion: "1.2.3.4"}},
+		Routes:   []route{{1234, 4, &low}, {5678, 6, &high}},
+		Profiles: []profile{{1234, true, &internet, &manifestRestricted}},
 	}
 }

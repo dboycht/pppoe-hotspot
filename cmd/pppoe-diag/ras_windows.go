@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/dboycht/pppoe-hotspot/internal/diagnostic"
+
 	"net/netip"
 	"syscall"
 	"unsafe"
@@ -55,7 +57,7 @@ var (
 	_ [80]byte   = [unsafe.Sizeof(rasPPPIPv4{})]byte{}
 )
 
-func collectRAS(path string) ([]link, probeStatus, uint32) {
+func collectRAS(path string) ([]link, diagnostic.ProbeStatus, uint32) {
 	const (
 		rasBufferTooSmall    = 603
 		errorInsufficientBuf = 122
@@ -71,7 +73,7 @@ func collectRAS(path string) ([]link, probeStatus, uint32) {
 	getProjection := dll.NewProc("RasGetProjectionInfoW")
 	for _, proc := range []*syscall.LazyProc{enum, getStatus, getProjection} {
 		if err := proc.Find(); err != nil {
-			return nil, unavailable, 0
+			return nil, diagnostic.Unavailable, 0
 		}
 	}
 	size := uint32(unsafe.Sizeof(rasConnection{}))
@@ -84,17 +86,17 @@ func collectRAS(path string) ([]link, probeStatus, uint32) {
 			uintptr(unsafe.Pointer(&length)), uintptr(unsafe.Pointer(&count)))
 		if result == 0 {
 			if count > uint32(len(connections)) {
-				return nil, unavailable, errorInvalidData
+				return nil, diagnostic.Unavailable, errorInvalidData
 			}
 			break
 		}
 		if (result != rasBufferTooSmall && result != errorInsufficientBuf) ||
 			attempt == 3 || length <= uint32(len(connections))*size || length > 8<<20 {
-			return nil, unavailable, uint32(result)
+			return nil, diagnostic.Unavailable, uint32(result)
 		}
 		connections = make([]rasConnection, (length+size-1)/size)
 	}
-	status := ok
+	status := diagnostic.OK
 	var statusCode uint32
 	var links []link
 	for _, connection := range connections[:count] {
@@ -105,7 +107,7 @@ func collectRAS(path string) ([]link, probeStatus, uint32) {
 		state := rasConnectionStatus{Size: uint32(unsafe.Sizeof(rasConnectionStatus{}))}
 		result, _, _ := getStatus.Call(handle, uintptr(unsafe.Pointer(&state)))
 		if result != 0 || state.Error != 0 {
-			status = partial
+			status = diagnostic.Partial
 			statusCode = uint32(result)
 			if statusCode == 0 {
 				statusCode = state.Error
@@ -113,7 +115,7 @@ func collectRAS(path string) ([]link, probeStatus, uint32) {
 			continue
 		}
 		if state.SubState == rasDormant || state.SubState == rasReconnecting {
-			status = partial
+			status = diagnostic.Partial
 			continue
 		}
 		if state.State != rasConnected {

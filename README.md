@@ -4,7 +4,14 @@
 
 ## 运行只读诊断
 
-第一阶段提供 `pppoe-diag`。它读取活动 PPPoE、IPv4/IPv6 默认路由、Wi-Fi 接口、WinRT 网络配置文件和经典 ICS 状态。程序使用系统自带的 Windows PowerShell，默认以普通用户运行，报告输出到终端。选择与 Windows 系统架构一致的文件，在其目录运行以下命令。ARM64 将文件名末尾的 `amd64` 换成 `arm64`。
+双击与系统架构一致的 `pppoe-wizard-windows-amd64.exe` 或 `pppoe-wizard-windows-arm64.exe`。程序只在本机回环地址监听并打开默认浏览器。
+
+1. 在 **Wi-Fi upstream**、**PPPoE upstream** 和 **No upstream** 位置分别选择 **Capture now** 或 **Import JSON**。导入支持以前用 Windows PowerShell 重定向保存的 UTF-16LE 报告。
+2. 手工记录主机 HTTPS 与移动热点是否正常。对比表和分级发现会随报告与记录更新。选择 **Try the demo** 可查看独立的离线示例。
+3. 在 **Experiment plan** 预览风险、恢复和验收步骤，下载只读预检脚本，或导出文本计划。计划中的网络变更是后续目标机实验步骤。向导没有执行变更的入口。
+4. 有需要时导出三份报告和计划，再点击 **Close wizard**。真实与导入的报告只保留在当前进程内存中。
+
+命令行版本 `pppoe-diag` 仍可直接使用。它读取活动 PPPoE、IPv4/IPv6 默认路由、Wi-Fi 接口、WinRT 网络配置文件和经典 ICS 状态。程序使用系统自带的 Windows PowerShell，默认以普通用户运行，报告输出到终端。ARM64 将以下命令的 `amd64` 换成 `arm64`。
 
 ```powershell
 .\pppoe-diag-windows-amd64.exe
@@ -26,9 +33,12 @@
 ```sh
 go test ./...
 go run ./cmd/pppoe-diag --simulate --json
+go run ./cmd/pppoe-diag --wizard --no-open
 mkdir -p out
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o out/pppoe-diag-windows-amd64.exe ./cmd/pppoe-diag
 GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o out/pppoe-diag-windows-arm64.exe ./cmd/pppoe-diag
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-H=windowsgui -X main.defaultMode=wizard" -o out/pppoe-wizard-windows-amd64.exe ./cmd/pppoe-diag
+GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-H=windowsgui -X main.defaultMode=wizard" -o out/pppoe-wizard-windows-arm64.exe ./cmd/pppoe-diag
 ```
 
 ## 协作约定

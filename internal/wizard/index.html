@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PPPoE Hotspot</title>
+<link rel="stylesheet" href="{{.Base}}/style.css">
+<script src="{{.Base}}/capture.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="frame bar">
+    <a class="brand" href="{{.Base}}/"><span class="brand-icon" aria-hidden="true">↗</span> PPPoE Hotspot</a>
+    <div class="bar-actions">
+      <span class="mode"><span aria-hidden="true"></span>Read only</span>
+      <form method="post" action="{{.Base}}/quit"><button class="quiet exit">Close wizard</button></form>
+    </div>
+  </div>
+</header>
+<main class="frame">
+  <nav class="tabs" aria-label="Wizard views">
+    <a href="{{.Base}}/{{if .Demo}}?demo=1{{end}}" {{if not .PlanView}}aria-current="page"{{end}}>Diagnostics</a>
+    <a href="{{.Base}}/plan{{if .Demo}}?demo=1{{end}}" {{if .PlanView}}aria-current="page"{{end}}>Experiment plan</a>
+  </nav>
+  {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+  {{if .Demo}}<p class="notice sample" role="status">Demonstration uses simulated reports. <a href="{{.Base}}/{{if .PlanView}}plan{{end}}">Return to your session</a></p>{{end}}
+  {{if .PlanView}}
+  <section class="headline">
+    <div><h1>Experiment plan</h1><p>Review each candidate's prerequisites, risks and rollback steps before testing on Windows.</p></div>
+    <a class="button primary" href="{{.Base}}/plan.txt{{if .Demo}}?demo=1{{end}}">Export plan</a>
+  </section>
+  <section class="plan-baseline" aria-label="Experiment readiness">
+    <strong>{{.Plan.Mode}}</strong>
+    <p>{{.Plan.Baseline}}</p>
+  </section>
+  <section class="downloads" aria-label="Read-only Windows scripts">
+    <span>Read-only Windows scripts</span>
+    <a href="{{.Base}}/winrt-preflight.ps1">WinRT preflight</a>
+    <a href="{{.Base}}/sharing-preflight.ps1">Wi-Fi Direct &amp; ICS preflight</a>
+  </section>
+  <div class="steps">
+  {{range .Plan.Steps}}
+    <details>
+      <summary><span>{{.Name}}</span><small>{{.Mode}}</small></summary>
+      <dl>
+        <dt>Before you begin</dt><dd>{{.Requirement}}</dd>
+        <dt>Procedure</dt><dd>{{.Procedure}}</dd>
+        <dt>Risk</dt><dd>{{.Risk}}</dd>
+        <dt>Rollback</dt><dd>{{.Restore}}</dd>
+        <dt>Verify</dt><dd>{{.Verify}}</dd>
+      </dl>
+    </details>
+  {{end}}
+  </div>
+  {{else}}
+  <section class="headline">
+    <div><h1>Connection diagnostics</h1><p>Capture or import one report per scenario to compare PPPoE with your Windows controls.</p></div>
+    {{if not .Demo}}<a class="button quiet" href="{{.Base}}/?demo=1">Try the demo</a>{{end}}
+  </section>
+  <div class="slots">
+  {{range .Slots}}
+    <section class="card">
+      <div class="slot-head">
+        <h2>{{.Title}}</h2>
+        {{if .Loaded}}<span class="tag loaded">{{if .Snapshot.Report.Simulated}}Simulated{{else}}{{.Snapshot.Source}}{{end}}</span>{{end}}
+      </div>
+      <p class="guide">{{.Guide}}</p>
+      {{if not $.Demo}}
+      <div class="slot-actions">
+        <form class="capture" method="post" action="{{$.Base}}/capture?slot={{.Key}}">
+          <button class="primary">{{if .Loaded}}Capture again{{else}}Capture now{{end}}</button>
+        </form>
+        <details class="import">
+          <summary>Import JSON</summary>
+          <form method="post" enctype="multipart/form-data" action="{{$.Base}}/import?slot={{.Key}}">
+            <label for="file-{{.Key}}">Redacted report</label>
+            <input type="file" id="file-{{.Key}}" name="report" accept=".json,application/json" required>
+            <button>Import report</button>
+          </form>
+        </details>
+      </div>
+      {{end}}
+      {{if .Loaded}}
+        {{if not $.Demo}}
+        <form class="observations" method="post" action="{{$.Base}}/observe?slot={{.Key}}">
+          <label>Host HTTPS
+            <select name="https">
+              <option value="unknown" {{if eq .Snapshot.HTTPS "unknown"}}selected{{end}}>Not checked</option>
+              <option value="works" {{if eq .Snapshot.HTTPS "works"}}selected{{end}}>Works</option>
+              <option value="fails" {{if eq .Snapshot.HTTPS "fails"}}selected{{end}}>Fails</option>
+            </select>
+          </label>
+          <label>Mobile Hotspot
+            <select name="hotspot">
+              <option value="unknown" {{if eq .Snapshot.Hotspot "unknown"}}selected{{end}}>Not checked</option>
+              <option value="works" {{if eq .Snapshot.Hotspot "works"}}selected{{end}}>Works</option>
+              <option value="rejected" {{if eq .Snapshot.Hotspot "rejected"}}selected{{end}}>Rejected</option>
+            </select>
+          </label>
+          <button>Save</button>
+        </form>
+        {{end}}
+        <div class="report-actions">
+          <a href="{{$.Base}}/report.json?slot={{.Key}}{{if $.Demo}}&amp;demo=1{{end}}">Export report</a>
+          {{if not $.Demo}}<form method="post" action="{{$.Base}}/clear?slot={{.Key}}"><button class="text-button">Clear</button></form>{{end}}
+        </div>
+      {{end}}
+    </section>
+  {{end}}
+  </div>
+  <section class="section comparison">
+    <div class="section-head"><h2>Scenario comparison</h2><span>Interface aliases are local to each report</span></div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">Evidence</th><th scope="col">Wi-Fi upstream</th><th scope="col">PPPoE upstream</th><th scope="col">No upstream</th></tr></thead>
+        <tbody>{{range .Comparison.Rows}}<tr><th scope="row">{{.Label}}</th>{{range .Values}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody>
+      </table>
+    </div>
+  </section>
+  <section class="section">
+    <div class="section-head"><h2>Findings and next steps</h2><a href="{{.Base}}/plan{{if .Demo}}?demo=1{{end}}">Review experiment plan →</a></div>
+    <div class="findings">
+      {{range .Comparison.Findings}}
+      <article>
+        <span class="tag {{.Level}}">{{.Level}}</span>
+        <h3>{{.Title}}</h3>
+        <p>{{.Detail}}</p>
+        <p class="next">{{.Next}}</p>
+      </article>
+      {{else}}<p>Load reports to see evidence and next steps.</p>{{end}}
+    </div>
+  </section>
+  {{end}}
+  <footer>Reports stay in this session until you export them or close the wizard.</footer>
+</main>
+</body>
+</html>

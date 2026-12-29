@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/dboycht/pppoe-hotspot/internal/diagnostic"
+
 	"bytes"
 	"context"
 	_ "embed"
@@ -31,12 +33,12 @@ var sharingScript string
 
 type networkResult struct {
 	Build         uint32
-	Wireless      probeStatus
+	Wireless      diagnostic.ProbeStatus
 	WiFi          []wireless
-	IPv4          probeStatus
-	IPv6          probeStatus
+	IPv4          diagnostic.ProbeStatus
+	IPv6          diagnostic.ProbeStatus
 	Routes        []route
-	AddressStatus probeStatus
+	AddressStatus diagnostic.ProbeStatus
 	Addresses     []struct {
 		Index uint32
 		IP    string
@@ -44,8 +46,8 @@ type networkResult struct {
 }
 
 type profilesResult struct {
-	ProfileStatus  probeStatus
-	PreferredState probeStatus
+	ProfileStatus  diagnostic.ProbeStatus
+	PreferredState diagnostic.ProbeStatus
 	Profiles       []struct {
 		GUID string
 		profile
@@ -53,7 +55,7 @@ type profilesResult struct {
 }
 
 type sharingResult struct {
-	SharingStatus probeStatus
+	SharingStatus diagnostic.ProbeStatus
 	Sharing       []struct {
 		GUID string
 		Role uint8
@@ -71,9 +73,9 @@ func collect() (inventory, error) {
 	var network networkResult
 	var profiles profilesResult
 	var share sharingResult
-	netDone := make(chan probeStatus, 1)
-	profilesDone := make(chan probeStatus, 1)
-	sharingDone := make(chan probeStatus, 1)
+	netDone := make(chan diagnostic.ProbeStatus, 1)
+	profilesDone := make(chan diagnostic.ProbeStatus, 1)
+	sharingDone := make(chan diagnostic.ProbeStatus, 1)
 	go func() { netDone <- runPowerShell(ctx, system, networkScript, &network) }()
 	go func() { profilesDone <- runPowerShell(ctx, system, profilesScript, &profiles) }()
 	go func() { sharingDone <- runPowerShell(ctx, system, sharingScript, &share) }()
@@ -82,7 +84,7 @@ func collect() (inventory, error) {
 	in.RAS, in.RASStatus, in.RASCode = collectRAS(filepath.Join(system, "rasapi32.dll"))
 
 	netStatus, profStatus, shareStatus := <-netDone, <-profilesDone, <-sharingDone
-	if netStatus == ok {
+	if netStatus == diagnostic.OK {
 		in.Build, in.WiFi, in.Routes = network.Build, network.WiFi, network.Routes
 		in.Wireless, in.IPv4, in.IPv6 = network.Wireless, network.IPv4, network.IPv6
 		in.AddressStatus = network.AddressStatus
@@ -90,7 +92,7 @@ func collect() (inventory, error) {
 		for _, item := range network.Addresses {
 			ip, err := netip.ParseAddr(item.IP)
 			if err != nil || !ip.Is4() || item.Index == 0 {
-				in.AddressStatus = partial
+				in.AddressStatus = diagnostic.Partial
 				continue
 			}
 			if !slices.Contains(in.Addresses[ip], item.Index) {
@@ -103,7 +105,7 @@ func collect() (inventory, error) {
 
 	interfaceIndex := interfaceGUIDResolver(system)
 	in.ProfileStatus, in.PreferredState = profStatus, profStatus
-	if profStatus == ok {
+	if profStatus == diagnostic.OK {
 		in.ProfileStatus, in.PreferredState = profiles.ProfileStatus, profiles.PreferredState
 		for _, item := range profiles.Profiles {
 			item.profile.Index = interfaceIndex(item.GUID)
@@ -111,7 +113,7 @@ func collect() (inventory, error) {
 		}
 	}
 	in.SharingStatus = shareStatus
-	if shareStatus == ok {
+	if shareStatus == diagnostic.OK {
 		in.SharingStatus = share.SharingStatus
 		for _, item := range share.Sharing {
 			index := interfaceIndex(item.GUID)
@@ -166,7 +168,7 @@ func interfaceGUIDResolver(system string) func(string) uint32 {
 	}
 }
 
-func runPowerShell(ctx context.Context, system, script string, result any) probeStatus {
+func runPowerShell(ctx context.Context, system, script string, result any) diagnostic.ProbeStatus {
 	const header = "$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\n" +
 		"$WarningPreference = 'SilentlyContinue'\n$InformationPreference = 'SilentlyContinue'\n"
 	words := utf16.Encode([]rune(header + script))
@@ -189,14 +191,14 @@ func runPowerShell(ctx context.Context, system, script string, result any) probe
 	cmd.Stdout = &output
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return timeout
+			return diagnostic.Timeout
 		}
-		return unavailable
+		return diagnostic.Unavailable
 	}
 	if err := json.Unmarshal(output.Bytes(), result); err != nil {
-		return unavailable
+		return diagnostic.Unavailable
 	}
-	return ok
+	return diagnostic.OK
 }
 
 type limitedOutput struct {

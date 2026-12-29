@@ -16,7 +16,7 @@
 
 ## 第一轮只读对照
 
-工具会把结果写到标准输出。用 `--json` 保存每种状态的报告，并分别记录 Windows 设置显示的上游类型及错误原文。保留既有 VPN、VMware 和其他虚拟网卡配置。
+在向导的三个情景位置采集和对比，或用命令行的 `--json` 保存每种状态后导入。分别记录 Windows 设置显示的上游类型和错误原文，保留既有 VPN、VMware 和其他虚拟网卡配置。报告标记、接口代号和相同的 Windows 构建号无法认证采样机器。实验前确认报告来自同一目标机。
 
 | 状态 | 操作与记录 |
 | --- | --- |
@@ -25,6 +25,17 @@
 | 无上游 | PPPoE 和上游 Wi-Fi 均断开。确认报告能区分系统确实未返回连接与查询失败。记录仍由既有网络提供的任何默认路由。 |
 
 每次换上游后等系统联网状态稳定再采样。若正在重连或接口对应不唯一，记录该状态并采集稳定后的第二份快照。
+
+## 只读 API 预检
+
+从向导 **Experiment plan** 下载脚本，或从项目根目录在 Windows PowerShell 5.1 执行：
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -File .\experiments\winrt-preflight.ps1
+powershell.exe -NoProfile -NonInteractive -File .\experiments\sharing-preflight.ps1
+```
+
+WinRT 预检读取会话启动 API、显式内网适配器 API、配置文件的连通性、能力，以及当前进程有权限读取的热点状态。接口类型 23 表示通用 PPP，仍需诊断报告中的 RAS 证据来确认 PPPoE。共享预检读取 Wi-Fi Direct Legacy 控制接口是否存在，以及经典 ICS 当前进程可见的共享角色和 PPPoE 候选计数。API 存在和空计数均需和目标机实况对照。继续下一步前，先在计划中复核所有现有共享、地址、防火墙和网桥的恢复条件。
 
 ## 后续热点验收
 

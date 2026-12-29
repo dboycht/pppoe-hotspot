@@ -6,17 +6,34 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/netip"
 	"os"
+
+	"github.com/dboycht/pppoe-hotspot/internal/diagnostic"
 )
 
-var errWindowsRequired = errors.New("live diagnostics require Windows")
+// The desktop build selects wizard as the default without changing the CLI entry point.
+var defaultMode = "cli"
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, collect))
+	args := os.Args[1:]
+	if defaultMode == "wizard" {
+		os.Exit(runWizard(args))
+	}
+	if len(args) > 0 && args[0] == "--wizard" {
+		os.Exit(runWizard(args[1:]))
+	}
+	os.Exit(run(args, os.Stdout, os.Stderr, captureReport))
 }
 
-func run(args []string, stdout, stderr io.Writer, collect func() (inventory, error)) int {
+func captureReport() (diagnostic.Report, error) {
+	in, err := collect()
+	if err != nil {
+		return diagnostic.Report{}, err
+	}
+	return buildReport(in, false), nil
+}
+
+func run(args []string, stdout, stderr io.Writer, collect func() (diagnostic.Report, error)) int {
 	flags := flag.NewFlagSet("pppoe-diag", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	jsonOutput := flags.Bool("json", false, "write the redacted report as JSON")
@@ -30,14 +47,14 @@ func run(args []string, stdout, stderr io.Writer, collect func() (inventory, err
 		fmt.Fprintln(stderr, "Unexpected positional arguments. See --help.")
 		return 2
 	}
-	var in inventory
+	var result diagnostic.Report
 	if *simulate {
-		in = simulatedInventory()
+		result = diagnostic.Simulate()
 	} else {
 		var err error
-		in, err = collect()
+		result, err = collect()
 		if err != nil {
-			if errors.Is(err, errWindowsRequired) {
+			if errors.Is(err, diagnostic.ErrWindowsRequired) {
 				fmt.Fprintln(stderr, "Live diagnostics require Windows. Use --simulate for an offline demonstration.")
 			} else {
 				fmt.Fprintln(stderr, "Could not initialize the Windows diagnostic providers.")
@@ -45,32 +62,17 @@ func run(args []string, stdout, stderr io.Writer, collect func() (inventory, err
 			return 1
 		}
 	}
-	result := buildReport(in, *simulate)
 	var err error
 	if *jsonOutput {
 		encoder := json.NewEncoder(stdout)
 		encoder.SetIndent("", "  ")
 		err = encoder.Encode(result)
 	} else {
-		err = writeSummary(stdout, result)
+		err = diagnostic.WriteSummary(stdout, result)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "Could not write the diagnostic report.")
 		return 1
 	}
 	return 0
-}
-
-func simulatedInventory() inventory {
-	address := netip.MustParseAddr("192.0.2.53")
-	low, high := uint64(25), uint64(75)
-	internet, manifestRestricted := uint8(3), uint8(7)
-	return inventory{
-		Build: 26200, RASStatus: ok, AddressStatus: ok, Wireless: ok, IPv4: ok, IPv6: ok,
-		ProfileStatus: ok, PreferredState: ok, SharingStatus: ok,
-		RAS: []link{{Address: address}}, Addresses: map[netip.Addr][]uint32{address: {1234}},
-		WiFi:     []wireless{{Index: 5678, Physical: true, DriverVersion: "1.2.3.4"}},
-		Routes:   []route{{1234, 4, &low}, {5678, 6, &high}},
-		Profiles: []profile{{1234, true, &internet, &manifestRestricted}},
-	}
 }
