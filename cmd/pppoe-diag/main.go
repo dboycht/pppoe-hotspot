@@ -16,6 +16,13 @@ var defaultMode = "cli"
 
 func main() {
 	args := os.Args[1:]
+	if defaultMode == "experiment" {
+		os.Exit(experimentMain(args))
+	}
+	if len(args) > 0 && args[0] == "--experiment" {
+		os.Exit(experimentMain(args[1:]))
+	}
+
 	if defaultMode == "wizard" {
 		os.Exit(runWizard(args))
 	}

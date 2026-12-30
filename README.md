@@ -44,3 +44,7 @@ GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-H=windowsg
 ## 协作约定
 
 Mac 端可构建并跑离线验证。Windows 端按[实机实验与技术路线](docs/windows-validation.md)回报脱敏结果。影响联网的实验按前置状态和恢复判据单独验收。版本变更与打标签由用户触发。
+
+## Windows 热点候选实验
+
+`pppoe-experiment` 提供只读预检、离线模拟和交互式 WinRT 会话控制。实机启动需要选择和确认，停止前复核实例归属。见 [运行、恢复与实机验收](docs/windows-experiment.md)。

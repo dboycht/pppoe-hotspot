@@ -63,11 +63,16 @@ type sharingResult struct {
 }
 
 func collect() (inventory, error) {
+	return collectContext(context.Background())
+}
+
+func collectContext(parent context.Context) (inventory, error) {
+
 	system, err := systemDirectory()
 	if err != nil {
 		return inventory{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 35*time.Second)
 	defer cancel()
 
 	var network networkResult
