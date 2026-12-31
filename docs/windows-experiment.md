@@ -13,7 +13,7 @@
 ## 预检与已知边界
 
 - 仅接受一个稳定的 RAS PPPoE 链路、唯一 IPv4 接口匹配、一张物理 Wi-Fi 网卡，以及 PPPoE 接口承载唯一最低成本的 IPv4 默认路由；其他接口更高成本的默认路由保留并记录。本地还对两个分处 IPv4 地址空间两侧的目标执行无发包路由查找。具体客户端路径需另行实测。
-- 仅接受可唯一映射且为系统首选的 WinRT PPPoE 配置文件，并要求热点为 Off。经典 ICS 探针须成功且未观察到启用项。COM 调用的可见范围有限，实验前还应在 Windows 设置核对当前热点以及现有共享。保留现有 VPN、虚拟网卡和路由配置。
+- 仅接受可唯一映射且为系统首选的 WinRT PPPoE 配置文件，并要求热点为 Off。经典 ICS 探针须成功枚举到连接且未观察到启用项；空枚举、权限不足或读取失败均保留待确认状态（普通用户下经典 ICS COM 枚举为空，会以 `sharing_unconfirmed` 阻塞，需在管理员上下文读取并执行）。COM 调用的可见范围有限，实验前还应在 Windows 设置核对当前热点以及现有共享。保留现有 VPN、虚拟网卡和路由配置。
 - 当前进程需要获得 `wiFiControl` 能力。若报告能力码 7，请保留结果并结束验证。此交付使用系统 Windows PowerShell 的调用上下文。带应用能力声明的打包宿主属于后续工作。 [微软能力要求](https://learn.microsoft.com/en-us/uwp/api/windows.networking.networkoperators.networkoperatortetheringmanager.createfromconnectionprofile)
 - 启动只提交 WPA2 会话级 SSID 和随机密码。工具不调用持久热点配置、ICS 写入、路由写入、防火墙修改或驱动安装。WinRT 自身可能临时调整共享和地址。 [会话级启动 API](https://learn.microsoft.com/en-us/uwp/api/windows.networking.networkoperators.networkoperatortetheringmanager.starttetheringasync?view=winrt-26100)
 

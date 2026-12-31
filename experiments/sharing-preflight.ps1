@@ -112,8 +112,10 @@ function Get-ClassicIcsObservations {
             }
             if ($rowReadError) { $result.row_read_errors++ }
         }
-        $result.status = 'ok'
-        if ($result.row_read_errors -gt 0) { $result.status = 'partial' }
+        if ($result.connections_observed -gt 0) {
+            $result.status = 'ok'
+            if ($result.row_read_errors -gt 0) { $result.status = 'partial' }
+        }
     } catch {
         if ($result.connections_observed -gt 0) { $result.status = 'partial' }
     }
