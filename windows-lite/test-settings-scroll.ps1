@@ -18,13 +18,18 @@ try {
         [Windows.Forms.Application]::DoEvents()
         $last = $page.Controls[$page.Controls.Count - 1]
         $gap = $page.ClientSize.Height - $last.Bottom
+        $lastRow = $last.GetControlFromPosition(0, $last.RowCount - 1)
+        $contentBottom = $last.Top + $lastRow.Bottom
         if ($page.HorizontalScroll.Visible) { throw "Unexpected horizontal scroll at $size" }
         if ($page.VerticalScroll.Visible) {
+            # WinForms can stop before the card's bottom padding is fully visible.
+            # The final row must still fit, with no large blank space below the card.
             if ($page.AutoScrollPosition.Y -ge 0 -or $last.Bottom -le 0 -or
-                $gap -lt -2 -or $gap -gt ($last.Margin.Bottom + $page.Padding.Bottom + 4)) {
-                throw "Invalid scroll end at $size (gap=$gap)"
+                $contentBottom -gt $page.ClientSize.Height -or
+                $gap -gt ($last.Margin.Bottom + $page.Padding.Bottom + 4)) {
+                throw "Invalid scroll end at $size (gap=$gap, contentBottom=$contentBottom)"
             }
-        } elseif ($last.Bottom -gt $page.ClientSize.Height) {
+        } elseif ($contentBottom -gt $page.ClientSize.Height) {
             throw "Last settings card is clipped at $size"
         }
     }

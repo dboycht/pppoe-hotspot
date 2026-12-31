@@ -51,6 +51,8 @@ sealed class HotspotForm : Form
     readonly Button collect = DesktopStyle.Button("采集诊断", true);
     readonly Button copyJson = DesktopStyle.Button("复制诊断 JSON");
     readonly Timer refresh = new Timer();
+    readonly Timer resizeTimer = new Timer { Interval = 33 };
+    bool interactiveResize;
     readonly ComboBox closeBehavior = new ComboBox {
         DropDownStyle = ComboBoxStyle.DropDownList, Width = 165, AccessibleName = "点击关闭按钮时"
     };
@@ -67,6 +69,8 @@ sealed class HotspotForm : Form
     public HotspotForm(bool administrator)
     {
         this.administrator = administrator;
+        DoubleBuffered = true;
+        resizeTimer.Tick += (_, __) => FlushResize();
         Text = "PPPoE 热点";
         appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         if (appIcon != null) Icon = appIcon;
@@ -143,6 +147,33 @@ sealed class HotspotForm : Form
         Render();
     }
 
+    // Coalesce drag events before DockStyle.Fill propagates the new bounds
+    // through the page. Programmatic resizing and maximization stay synchronous.
+    protected override void OnResizeBegin(EventArgs e) {
+        interactiveResize = true;
+        base.OnResizeBegin(e);
+    }
+
+    protected override void OnResize(EventArgs e) {
+        if (interactiveResize && !resizeTimer.Enabled) {
+            SuspendLayout();
+            resizeTimer.Start();
+        }
+        base.OnResize(e);
+    }
+
+    protected override void OnResizeEnd(EventArgs e) {
+        interactiveResize = false;
+        FlushResize();
+        base.OnResizeEnd(e);
+    }
+
+    void FlushResize() {
+        if (!resizeTimer.Enabled) return;
+        resizeTimer.Stop();
+        ResumeLayout(true);
+    }
+
     bool Running => result.Phase == "running";
     bool Active => Running || result.Phase == "unknown_outcome";
 
@@ -209,11 +240,20 @@ sealed class HotspotForm : Form
         devices.Columns.Add("主机名");
         devices.Columns.Add("IP 地址");
         devices.Columns.Add("MAC 地址");
+        int lastWidth = -1;
         devices.SizeChanged += (_, __) => {
             int width = Math.Max(0, devices.ClientSize.Width - SystemInformation.VerticalScrollBarWidth);
-            devices.Columns[0].Width = width * 25 / 100;
-            devices.Columns[2].Width = width * 32 / 100;
-            devices.Columns[1].Width = width - devices.Columns[0].Width - devices.Columns[2].Width;
+            if (width == lastWidth) return;
+            lastWidth = width;
+            int host = width * 25 / 100, mac = width * 32 / 100;
+            devices.BeginUpdate();
+            try {
+                devices.Columns[0].Width = host;
+                devices.Columns[2].Width = mac;
+                devices.Columns[1].Width = width - host - mac;
+            } finally {
+                devices.EndUpdate();
+            }
         };
         deviceCard.AddRow(devices);
         overview.AddSection(deviceCard);
@@ -269,15 +309,21 @@ sealed class HotspotForm : Form
 
     void CreateSettings() {
         preferences.AddSection(DesktopStyle.Text("设置", 24, true));
+        var inputMargin = new Padding(3, 3, 3, 11);
         var hotspot = new DesktopCard();
         hotspot.AddRow(DesktopStyle.Text("热点频段和密码", 13, true));
         var bands = new[] { "auto", "2.4", "5" };
-        var band = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "热点频段" };
+        var band = new ComboBox {
+            DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "热点频段", Margin = inputMargin
+        };
         band.Items.AddRange(new object[] { "自动", "2.4 GHz", "5 GHz" });
         band.SelectedIndex = Array.IndexOf(bands, settings.Band);
         hotspot.AddRow(band);
         hotspot.AddRow(DesktopStyle.Text("热点密码（留空时，每次启动随机生成）"));
-        var password = new TextBox { UseSystemPasswordChar = true, Width = 240, AccessibleName = "热点密码", Text = settings.Password };
+        var password = new TextBox {
+            UseSystemPasswordChar = true, Width = 240, AccessibleName = "热点密码", Text = settings.Password,
+            Margin = inputMargin
+        };
         hotspot.AddRow(password);
         var apply = DesktopStyle.Button("保存热点设置");
         hotspot.AddRow(apply);
@@ -303,7 +349,8 @@ sealed class HotspotForm : Form
         startup.AddRow(keepPrepare);
         startup.AddRow(DesktopStyle.Text("热点状态更新频率", 10, true));
         var interval = new ComboBox {
-            DropDownStyle = ComboBoxStyle.DropDownList, Width = 126, AccessibleName = "热点状态更新频率"
+            DropDownStyle = ComboBoxStyle.DropDownList, Width = 126, AccessibleName = "热点状态更新频率",
+            Margin = inputMargin
         };
         foreach (int seconds in DesktopPreferences.RefreshChoices) interval.Items.Add(seconds + " 秒");
         interval.SelectedIndex = Array.IndexOf(DesktopPreferences.RefreshChoices, settings.RefreshSeconds);
@@ -311,6 +358,7 @@ sealed class HotspotForm : Form
         startup.AddRow(DesktopStyle.Text("点击关闭按钮时", 10, true));
         closeBehavior.Items.AddRange(new object[] { "每次询问", "缩小至托盘", "退出软件" });
         closeBehavior.SelectedIndex = (int)settings.CloseBehavior;
+        closeBehavior.Margin = inputMargin;
         startup.AddRow(closeBehavior);
         settingsState.Visible = settingsState.Text.Length != 0;
         settingsState.TextChanged += (_, __) => settingsState.Visible = settingsState.Text.Length != 0;
@@ -609,6 +657,7 @@ sealed class HotspotForm : Form
             tray.Dispose();
             trayMenu.Dispose();
             refresh.Dispose();
+            resizeTimer.Dispose();
             qr.Image?.Dispose();
             worker?.Dispose();
             // Only the selected page is parented by the window.

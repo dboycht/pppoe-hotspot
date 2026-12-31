@@ -90,7 +90,10 @@ sealed class PrimaryButton : Button
 // changes, independently of the form's DPI or the width of adjacent cards.
 sealed class DesktopCard : TableLayoutPanel
 {
+    int wrapWidth;
+
     public DesktopCard() {
+        DoubleBuffered = true;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         ColumnCount = 1;
@@ -103,6 +106,7 @@ sealed class DesktopCard : TableLayoutPanel
 
     public void AddRow(Control control) {
         RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        wrapWidth = 0;
         Controls.Add(control, 0, RowCount++);
         WrapText();
     }
@@ -114,10 +118,18 @@ sealed class DesktopCard : TableLayoutPanel
 
     void WrapText() {
         int width = Math.Max(1, ClientSize.Width - Padding.Horizontal);
-        foreach (Control item in Controls) {
-            if (!(item is Label || item is CheckBox || item is FlowLayoutPanel)) continue;
-            var limit = new Size(Math.Max(1, width - item.Margin.Horizontal), 0);
-            if (item.MaximumSize != limit) item.MaximumSize = limit;
+        if (wrapWidth == width) return;
+        wrapWidth = width;
+        // Each MaximumSize change can otherwise lay out the entire card.
+        SuspendLayout();
+        try {
+            foreach (Control item in Controls) {
+                if (!(item is Label || item is CheckBox || item is FlowLayoutPanel)) continue;
+                var limit = new Size(Math.Max(1, width - item.Margin.Horizontal), 0);
+                if (item.MaximumSize != limit) item.MaximumSize = limit;
+            }
+        } finally {
+            ResumeLayout();
         }
     }
 }
@@ -126,7 +138,10 @@ sealed class DesktopCard : TableLayoutPanel
 // bottom edge determines the scroll range, even after a width or DPI change.
 sealed class SettingsPage : FlowLayoutPanel
 {
+    int sectionWidth;
+
     public SettingsPage() {
+        DoubleBuffered = true;
         Dock = DockStyle.Fill;
         Padding = new Padding(24, 18, 24, 15);
         BackColor = DesktopStyle.Canvas;
@@ -137,6 +152,7 @@ sealed class SettingsPage : FlowLayoutPanel
 
     public void AddSection(Control section) {
         section.Dock = DockStyle.None;
+        sectionWidth = 0;
         Controls.Add(section);
     }
 
@@ -144,11 +160,14 @@ sealed class SettingsPage : FlowLayoutPanel
         // Reserve the scrollbar gutter so showing the bar cannot rewrap the
         // cards and repeatedly change their measured height.
         int width = Math.Max(1, Width - Padding.Horizontal - SystemInformation.VerticalScrollBarWidth);
-        foreach (Control section in Controls) {
-            int available = Math.Max(1, width - section.Margin.Horizontal);
-            var bound = new Size(available, 0);
-            if (section.MaximumSize != bound) section.MaximumSize = bound;
-            if (section.MinimumSize != bound) section.MinimumSize = bound;
+        if (sectionWidth != width) {
+            sectionWidth = width;
+            foreach (Control section in Controls) {
+                int available = Math.Max(1, width - section.Margin.Horizontal);
+                var bound = new Size(available, 0);
+                if (section.MaximumSize != bound) section.MaximumSize = bound;
+                if (section.MinimumSize != bound) section.MinimumSize = bound;
+            }
         }
         base.OnLayout(e);
     }
@@ -163,6 +182,7 @@ sealed class DesktopPage : Panel
     bool updatingScroll;
 
     public DesktopPage(bool fill = false) {
+        DoubleBuffered = true;
         Dock = DockStyle.Fill;
         Padding = new Padding(24, 18, 24, 15);
         BackColor = DesktopStyle.Canvas;
