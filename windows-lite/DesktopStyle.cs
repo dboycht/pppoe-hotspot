@@ -44,8 +44,8 @@ static class DesktopStyle
         return row;
     }
 
-    public static TextBox TextArea(bool monospace = false) => new TextBox {
-        Multiline = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, ReadOnly = true,
+    public static RichTextBox TextArea(bool monospace = false) => new RichTextBox {
+        ScrollBars = RichTextBoxScrollBars.Vertical, WordWrap = true, ReadOnly = true, DetectUrls = false,
         Dock = DockStyle.Fill, BackColor = Card, ForeColor = Ink,
         Font = new Font(monospace ? "Consolas" : "Segoe UI", 10),
         AccessibleName = monospace ? "JSON 诊断报告" : "详细信息"
@@ -90,21 +90,42 @@ sealed class DesktopCard : TableLayoutPanel
 
 sealed class DesktopPage : Panel
 {
+    readonly Panel viewport = new Panel { Dock = DockStyle.Fill };
     readonly TableLayoutPanel stack = new TableLayoutPanel {
-        Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1
+        AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1
     };
+    bool updatingScroll;
 
-    public DesktopPage() {
+    public DesktopPage(bool fill = false) {
         Dock = DockStyle.Fill;
-        AutoScroll = true;
         Padding = new Padding(24, 18, 24, 15);
         BackColor = DesktopStyle.Canvas;
+        stack.Dock = fill ? DockStyle.Fill : DockStyle.Top;
+        stack.AutoSize = !fill;
         stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        Controls.Add(stack);
+        viewport.Controls.Add(stack);
+        Controls.Add(viewport);
+        if (!fill) {
+            stack.SizeChanged += (_, __) => UpdateScroll();
+            viewport.ClientSizeChanged += (_, __) => UpdateScroll();
+        }
     }
 
-    public void AddSection(Control control) {
-        stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+    public void AddSection(Control control, bool fill = false) {
+        stack.RowStyles.Add(fill ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
         stack.Controls.Add(control, 0, stack.RowCount++);
+    }
+
+    void UpdateScroll() {
+        if (updatingScroll || viewport.ClientSize.Height <= 0) return;
+        bool overflow = stack.Height > viewport.ClientSize.Height;
+        if (viewport.AutoScroll == overflow) return;
+        updatingScroll = true;
+        try {
+            if (!overflow) viewport.AutoScrollPosition = Point.Empty;
+            viewport.AutoScroll = overflow;
+        } finally {
+            updatingScroll = false;
+        }
     }
 }

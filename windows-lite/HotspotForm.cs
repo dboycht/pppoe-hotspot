@@ -15,8 +15,9 @@ sealed class HotspotForm : Form
     readonly bool administrator;
     readonly DesktopPreferences settings = DesktopPreferences.Load();
     readonly DesktopPage overview = new DesktopPage();
-    readonly DesktopPage diagnostics = new DesktopPage();
+    readonly DesktopPage diagnostics = new DesktopPage(fill: true);
     readonly DesktopPage preferences = new DesktopPage();
+    readonly DesktopPage about = new DesktopPage();
     readonly Panel content = new Panel { Dock = DockStyle.Fill };
     readonly List<Button> navigation = new List<Button>();
     readonly Label state = DesktopStyle.Text("", 20, true);
@@ -25,9 +26,9 @@ sealed class HotspotForm : Form
     readonly Label joinDetails = DesktopStyle.Text();
     readonly Label diagnosticState = DesktopStyle.Text("尚未采集。");
     readonly Label settingsState = DesktopStyle.Text();
-    readonly TextBox summary = DesktopStyle.TextArea();
-    readonly TextBox raw = DesktopStyle.TextArea(true);
-    readonly TextBox historyText = DesktopStyle.TextArea(true);
+    readonly RichTextBox summary = DesktopStyle.TextArea();
+    readonly RichTextBox raw = DesktopStyle.TextArea(true);
+    readonly RichTextBox historyText = DesktopStyle.TextArea(true);
     readonly Queue<string> events = new Queue<string>();
     readonly PictureBox qr = new PictureBox {
         Dock = DockStyle.Top, Height = 216, SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = "手机连接二维码"
@@ -63,7 +64,7 @@ sealed class HotspotForm : Form
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 151));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var rail = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), AutoScroll = true, BackColor = DesktopStyle.Rail };
+        var rail = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), BackColor = DesktopStyle.Rail };
         var menu = new TableLayoutPanel {
             Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1, Padding = new Padding(12, 20, 12, 12)
@@ -75,7 +76,7 @@ sealed class HotspotForm : Form
         AddNavigation(menu, "热点", () => SelectPage(overview, 0));
         AddNavigation(menu, "诊断", () => SelectPage(diagnostics, 1));
         AddNavigation(menu, "设置", () => SelectPage(preferences, 2));
-        AddNavigation(menu, "关于", ShowAbout);
+        AddNavigation(menu, "关于", () => SelectPage(about, 3));
         rail.Controls.Add(menu);
         layout.Controls.Add(rail, 0, 0);
         layout.Controls.Add(content, 1, 0);
@@ -84,6 +85,7 @@ sealed class HotspotForm : Form
         CreateOverview();
         CreateDiagnostics();
         CreateSettings();
+        CreateAbout();
         SelectPage(overview, 0);
 
         prepare.Click += async (_, __) => await Execute("prepare");
@@ -190,12 +192,12 @@ sealed class HotspotForm : Form
         panel.AddRow(DesktopStyle.Actions(collect, copyJson));
         diagnostics.AddSection(panel);
 
-        var tabs = new TabControl { Dock = DockStyle.Top, Height = 360, Margin = new Padding(0, 0, 0, 14) };
+        var tabs = new TabControl { Dock = DockStyle.Fill, Margin = new Padding(0) };
         AddDiagnosticTab(tabs, "摘要", summary);
         AddDiagnosticTab(tabs, "JSON", raw);
         AddDiagnosticTab(tabs, "操作记录", historyText);
         summary.Text = "采集后可查看 PPPoE、IPv4 / IPv6 默认路由、无线网卡、WinRT 和 ICS。";
-        diagnostics.AddSection(tabs);
+        diagnostics.AddSection(tabs, fill: true);
 
         copyJson.Enabled = false;
         collect.Click += async (_, __) => await CollectDiagnostics();
@@ -251,33 +253,20 @@ sealed class HotspotForm : Form
         settingsState.Text = settings.Save() ? "设置已保存。" : "无法保存，本次运行仍使用所选设置。";
     }
 
-    void ShowAbout() {
-        using (var dialog = new Form {
-            Text = "关于 PPPoE 热点", StartPosition = FormStartPosition.CenterParent,
-            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
-            ShowInTaskbar = false, Font = Font, ClientSize = new Size(480, 340),
-            AutoScaleDimensions = new SizeF(96, 96), AutoScaleMode = AutoScaleMode.Dpi
-        }) {
-            var page = new DesktopPage();
-            var card = new DesktopCard();
-            card.AddRow(DesktopStyle.Text("PPPoE 热点", 22, true));
-            card.AddRow(DesktopStyle.Text("版本    " + Version));
-            card.AddRow(DesktopStyle.Text("Windows x64 · C# WinForms / .NET Framework 4.8"));
-            card.AddRow(DesktopStyle.Text("热点控制    Go / Windows WinRT"));
-            card.AddRow(DesktopStyle.Text("源码    github.com/dboycht/pppoe-hotspot"));
-            var copy = DesktopStyle.Button("复制源码链接");
-            copy.Click += (_, __) => {
-                if (TryCopy("https://github.com/dboycht/pppoe-hotspot")) copy.Text = "已复制";
-            };
-            var close = DesktopStyle.Button("关闭", true);
-            close.DialogResult = DialogResult.OK;
-            card.AddRow(DesktopStyle.Actions(copy, close));
-            page.AddSection(card);
-            dialog.Controls.Add(page);
-            dialog.AcceptButton = close;
-            dialog.CancelButton = close;
-            dialog.ShowDialog(this);
-        }
+    void CreateAbout() {
+        about.AddSection(DesktopStyle.Text("关于", 24, true));
+        var card = new DesktopCard();
+        card.AddRow(DesktopStyle.Text("PPPoE 热点", 16, true));
+        card.AddRow(DesktopStyle.Text("版本    " + Version));
+        card.AddRow(DesktopStyle.Text("Windows x64 · C# WinForms / .NET Framework 4.8"));
+        card.AddRow(DesktopStyle.Text("热点控制    Go / Windows WinRT"));
+        card.AddRow(DesktopStyle.Text("源码    github.com/dboycht/pppoe-hotspot"));
+        var copy = DesktopStyle.Button("复制源码链接");
+        copy.Click += (_, __) => {
+            copy.Text = TryCopy("https://github.com/dboycht/pppoe-hotspot") ? "已复制" : "请重试复制";
+        };
+        card.AddRow(DesktopStyle.Actions(copy));
+        about.AddSection(card);
     }
 
     static bool TryCopy(string text) {
@@ -443,6 +432,7 @@ sealed class HotspotForm : Form
             overview.Dispose();
             diagnostics.Dispose();
             preferences.Dispose();
+            about.Dispose();
         }
         base.Dispose(disposing);
     }
