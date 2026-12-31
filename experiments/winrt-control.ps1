@@ -5,7 +5,7 @@ Reads one newline-delimited JSON request at a time from stdin and writes one
 JSON response to stdout. The caller must supply a verified PPPoE IPv4 interface
 index. The inspect action binds the reviewed profile for a following start.
 The start action requires interface_index, ssid and passphrase. The status,
-stop and quit actions require no other fields. EOF attempts verified cleanup.
+stop, telemetry and quit actions require no other fields. EOF attempts verified cleanup.
 Keep stdin local and avoid logging raw requests because they carry a password.
 #>
 [CmdletBinding()]
@@ -15,6 +15,7 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $WarningPreference = 'SilentlyContinue'
 $ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $script:review = $null
 $script:owner = $null
@@ -208,9 +209,47 @@ function Stop-OwnedHotspot($reply) {
     }
 }
 
+function Read-OwnedTelemetry($reply) {
+    Get-OwnedStatus $reply
+    if ($reply.code -ne 'running') { return }
+
+    $owner = $script:owner
+    try {
+        $reply.clients = @(foreach ($client in $owner.manager.GetTetheringClients()) {
+            $names = @($client.HostNames)
+            @{
+                mac = [string]$client.MacAddress
+                name = (@($names | Where-Object { $_.Type -eq 'DomainName' } |
+                    ForEach-Object { $_.CanonicalName } | Select-Object -Unique) -join ', ')
+                addresses = @($names | Where-Object { $_.Type -eq 'Ipv4' -or $_.Type -eq 'Ipv6' } |
+                    ForEach-Object { $_.CanonicalName } | Select-Object -Unique)
+            }
+        })
+    } catch {
+        $reply.clients = $null
+    }
+
+    try {
+        $nics = @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object {
+            $_.NetworkInterfaceType -eq 'Ppp' -and $_.OperationalStatus -eq 'Up' -and
+                [guid]$_.Id -eq $owner.guid -and $_.Supports([System.Net.NetworkInformation.NetworkInterfaceComponent]::IPv4) -and
+                $_.GetIPProperties().GetIPv4Properties().Index -eq $owner.index
+        })
+        if ($nics.Count -eq 1) {
+            $statistics = $nics[0].GetIPStatistics()
+            if ($statistics.BytesSent -ge 0 -and $statistics.BytesReceived -ge 0) {
+                $reply.traffic = @{ sent = $statistics.BytesSent; received = $statistics.BytesReceived }
+            }
+        }
+    } catch {
+        $reply.traffic = $null
+    }
+}
+
 function Invoke-Request($request, $reply) {
     $action = $request.action
     if ($action -ceq 'status') { Get-OwnedStatus $reply; return }
+    if ($action -ceq 'telemetry') { Read-OwnedTelemetry $reply; return }
     if ($action -ceq 'stop' -or $action -ceq 'quit') { Stop-OwnedHotspot $reply; return }
     if ($action -cne 'inspect' -and $action -cne 'start') { $reply.code = 'invalid_action'; return }
     if ($script:initializationCode -ne 'ready') {
@@ -280,7 +319,8 @@ function Invoke-Request($request, $reply) {
     $script:startUncertain = $true
     $reply.operation_status = Get-OperationStatus ($manager.StartTetheringAsync($configuration))
     if ($reply.operation_status -eq 0) {
-        $script:owner = @{ manager = $manager; ssid = $request.ssid; passphrase = $request.passphrase }
+        $script:owner = @{ manager = $manager; ssid = $request.ssid; passphrase = $request.passphrase
+            guid = $candidate.guid; index = $candidate.index }
         $script:startUncertain = $false
     }
 
@@ -314,7 +354,7 @@ try {
         $reply = [ordered]@{
             ok = $false; code = 'invalid_request'; hresult = $null; capability = $null
             state = $null; operation_status = $null; started = $false; owned = $false; attempted = $false
-            revision = $null
+            revision = $null; clients = $null; traffic = $null
         }
         $quit = $false
         try {
@@ -334,7 +374,7 @@ try {
             $reply.hresult = Get-ExceptionCode $_.Exception
         }
         $reply.owned = $null -ne $script:owner
-        [Console]::WriteLine((ConvertTo-Json -InputObject $reply -Compress -Depth 3))
+        [Console]::WriteLine((ConvertTo-Json -InputObject $reply -Compress -Depth 5))
         if ($quit) { break }
     }
 } finally {

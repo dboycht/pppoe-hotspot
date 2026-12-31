@@ -67,7 +67,7 @@ func experimentBackend() (*experimentAdapter, error) {
 		defer cmd.Wait()
 		defer input.Close()
 		reader := bufio.NewScanner(output)
-		reader.Buffer(make([]byte, 4096), 8192)
+		reader.Buffer(make([]byte, 4096), 128<<10)
 		if _, err := io.WriteString(input, base64.StdEncoding.EncodeToString(script)+"\n"); err != nil {
 			return
 		}

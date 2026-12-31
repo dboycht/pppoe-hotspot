@@ -18,12 +18,48 @@ import (
 )
 
 type desktopReply struct {
-	Phase          control.Phase `json:"phase"`
-	Error          string        `json:"error,omitempty"`
-	SSID           string        `json:"ssid,omitempty"`
-	Password       string        `json:"password,omitempty"`
-	QR             []byte        `json:"qr,omitempty"`
-	DiagnosticJSON string        `json:"diagnostic_json,omitempty"`
+	Phase          control.Phase    `json:"phase"`
+	Error          string           `json:"error,omitempty"`
+	SSID           string           `json:"ssid,omitempty"`
+	Password       string           `json:"password,omitempty"`
+	QR             []byte           `json:"qr,omitempty"`
+	DiagnosticJSON string           `json:"diagnostic_json,omitempty"`
+	Clients        *[]desktopClient `json:"clients,omitempty"`
+	Speed          *trafficSpeed    `json:"speed,omitempty"`
+}
+
+type desktopClient struct {
+	Name      string   `json:"name"`
+	MAC       string   `json:"mac"`
+	Addresses []string `json:"addresses"`
+}
+
+type trafficCounters struct {
+	Sent     uint64 `json:"sent"`
+	Received uint64 `json:"received"`
+}
+
+type trafficSpeed struct {
+	Upload   float64 `json:"upload"`
+	Download float64 `json:"download"`
+}
+
+type trafficSampler struct {
+	previous *trafficCounters
+	at       time.Time
+}
+
+func (s *trafficSampler) sample(counters *trafficCounters, at time.Time) *trafficSpeed {
+	previous, elapsed := s.previous, at.Sub(s.at).Seconds()
+	s.previous, s.at = counters, at
+	if previous == nil || counters == nil || elapsed <= 0 ||
+		counters.Sent < previous.Sent || counters.Received < previous.Received {
+		return nil
+	}
+	return &trafficSpeed{
+		Upload:   float64(counters.Sent-previous.Sent) * 8 / elapsed,
+		Download: float64(counters.Received-previous.Received) * 8 / elapsed,
+	}
 }
 
 func desktopMain(args []string) int {
@@ -69,6 +105,7 @@ func runDesktop(ctx context.Context, input io.Reader, output io.Writer, adapter 
 	var deadline <-chan time.Time
 	var qr []byte
 	var notice string
+	var traffic trafficSampler
 	stopTimer := func() {
 		if timer != nil {
 			timer.Stop()
@@ -125,12 +162,25 @@ func runDesktop(ctx context.Context, input io.Reader, output io.Writer, adapter 
 			}
 			writeExperimentError(&details, adapter, err)
 			reply := desktopReply{Phase: controller.Status().Phase, Error: notice + details.String()}
+			if reply.Phase != control.Running {
+				traffic = trafficSampler{}
+			}
 			switch reply.Phase {
 			case control.Running:
 				if qr == nil {
 					qr, _ = qrcode.Encode(wifiPayload(adapter.ssid, adapter.key), qrcode.Medium, 240)
 				}
 				reply.SSID, reply.Password, reply.QR = adapter.ssid, adapter.key, qr
+				if command == "start" || command == "status" || command == "snapshot" {
+					queryCtx, cancelQuery := context.WithTimeout(ctx, 3*time.Second)
+					data, queryErr := adapter.request(queryCtx, helperRequest{Action: "telemetry"})
+					cancelQuery()
+					if queryErr != nil || !data.OK || !data.Owned || data.Code != "running" {
+						data = helperReply{}
+					}
+					reply.Clients = data.Clients
+					reply.Speed = traffic.sample(data.Traffic, time.Now())
+				}
 			case control.UnknownOutcome:
 				reply.SSID = adapter.ssid
 			case control.Idle:

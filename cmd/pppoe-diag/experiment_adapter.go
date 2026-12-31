@@ -84,16 +84,18 @@ type helperRequest struct {
 }
 
 type helperReply struct {
-	OK         bool   `json:"ok"`
-	Code       string `json:"code"`
-	HResult    string `json:"hresult"`
-	Capability *int   `json:"capability"`
-	State      *int   `json:"state"`
-	Operation  *int   `json:"operation_status"`
-	Started    bool   `json:"started"`
-	Owned      bool   `json:"owned"`
-	Attempted  bool   `json:"attempted"`
-	Revision   string `json:"revision"`
+	OK         bool             `json:"ok"`
+	Code       string           `json:"code"`
+	HResult    string           `json:"hresult"`
+	Capability *int             `json:"capability"`
+	State      *int             `json:"state"`
+	Operation  *int             `json:"operation_status"`
+	Started    bool             `json:"started"`
+	Owned      bool             `json:"owned"`
+	Attempted  bool             `json:"attempted"`
+	Revision   string           `json:"revision"`
+	Clients    *[]desktopClient `json:"clients"`
+	Traffic    *trafficCounters `json:"traffic"`
 }
 
 var (

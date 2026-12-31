@@ -18,6 +18,23 @@ sealed class WorkerReply
     [DataMember(Name = "password")] public string Password { get; set; }
     [DataMember(Name = "qr")] public string Qr { get; set; }
     [DataMember(Name = "diagnostic_json")] public string DiagnosticJson { get; set; }
+    [DataMember(Name = "clients")] public HotspotClient[] Clients { get; set; }
+    [DataMember(Name = "speed")] public HotspotSpeed Speed { get; set; }
+}
+
+[DataContract]
+sealed class HotspotClient
+{
+    [DataMember(Name = "name")] public string Name { get; set; }
+    [DataMember(Name = "mac")] public string Mac { get; set; }
+    [DataMember(Name = "addresses")] public string[] Addresses { get; set; }
+}
+
+[DataContract]
+sealed class HotspotSpeed
+{
+    [DataMember(Name = "upload")] public double Upload { get; set; }
+    [DataMember(Name = "download")] public double Download { get; set; }
 }
 
 sealed class Worker : IDisposable

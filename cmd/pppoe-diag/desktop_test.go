@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dboycht/pppoe-hotspot/internal/control"
 	"github.com/dboycht/pppoe-hotspot/internal/diagnostic"
@@ -93,5 +94,67 @@ func TestDesktopOrdinaryUserCannotStart(t *testing.T) {
 		replies[2].Phase != control.Planned || !strings.Contains(replies[2].Error, "Administrator") ||
 		replies[2].Password != "" || replies[3].Phase != control.Idle {
 		t.Fatal("desktop worker failed to retain read-only mode")
+	}
+}
+
+func TestDesktopTelemetryTracksOwnedSession(t *testing.T) {
+	adapter := simulatedExperiment()
+	request := adapter.request
+	samples := 0
+	adapter.request = func(ctx context.Context, req helperRequest) (helperReply, error) {
+		if req.Action != "telemetry" {
+			return request(ctx, req)
+		}
+		samples++
+		data := helperReply{OK: true, Owned: true, Code: "running",
+			Traffic: &trafficCounters{Sent: uint64(samples * 100), Received: uint64(samples * 200)}}
+		switch samples {
+		case 1:
+			data.Clients = &[]desktopClient{}
+		case 2:
+			data.Clients = &[]desktopClient{{Name: "test.local", Addresses: []string{"192.0.2.1"}}}
+		}
+		return data, nil
+	}
+	var output bytes.Buffer
+	if code := runDesktop(context.Background(), strings.NewReader("prepare\nstart\nsnapshot\nsnapshot\nstop\nquit\n"),
+		&output, adapter, true); code != 0 {
+		t.Fatalf("desktop worker returned %d", code)
+	}
+	decoder := json.NewDecoder(&output)
+	replies := make([]desktopReply, 7)
+	for i := range replies {
+		if err := decoder.Decode(&replies[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second, third, stopped := replies[2], replies[3], replies[4], replies[5]
+	if samples != 3 || first.Clients == nil || len(*first.Clients) != 0 || first.Speed != nil ||
+		second.Clients == nil || len(*second.Clients) != 1 || (*second.Clients)[0].Name != "test.local" ||
+		second.Speed == nil || third.Clients != nil || third.Speed == nil ||
+		stopped.Phase != control.Idle || stopped.Clients != nil || stopped.Speed != nil {
+		t.Fatal("telemetry failed to track available data and clear it on stop")
+	}
+}
+
+func TestTrafficSamplerHandlesMissingAndResetCounters(t *testing.T) {
+	var sampler trafficSampler
+	at := time.Unix(0, 0)
+	initial := &trafficCounters{Sent: 100, Received: 200}
+	if sampler.sample(initial, at) != nil {
+		t.Fatal("initial sample must establish a baseline")
+	}
+	speed := sampler.sample(&trafficCounters{Sent: 1100, Received: 3200}, at.Add(2*time.Second))
+	if speed == nil || speed.Upload != 4000 || speed.Download != 12000 {
+		t.Fatalf("incorrect sample: %+v", speed)
+	}
+	if sampler.sample(initial, at.Add(3*time.Second)) != nil ||
+		sampler.sample(nil, at.Add(4*time.Second)) != nil ||
+		sampler.sample(initial, at.Add(5*time.Second)) != nil {
+		t.Fatal("missing or reset counters must invalidate the rate")
+	}
+	speed = sampler.sample(initial, at.Add(6*time.Second))
+	if speed == nil || speed.Upload != 0 || speed.Download != 0 {
+		t.Fatalf("unchanged counters should represent zero traffic: %+v", speed)
 	}
 }

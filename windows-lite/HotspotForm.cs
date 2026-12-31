@@ -25,6 +25,12 @@ sealed class HotspotForm : Form
     readonly Label context = DesktopStyle.Text();
     readonly Label issue = DesktopStyle.Text();
     readonly Label joinDetails = DesktopStyle.Text();
+    readonly Label speed = DesktopStyle.Text();
+    readonly Label deviceCount = DesktopStyle.Text();
+    readonly ListView devices = new ListView {
+        AccessibleName = "当前连接设备", View = View.Details, HeaderStyle = ColumnHeaderStyle.Nonclickable,
+        FullRowSelect = true, MultiSelect = false, Dock = DockStyle.Top, Height = 150
+    };
     readonly Label diagnosticState = DesktopStyle.Text("尚未采集。");
     readonly Label settingsState = DesktopStyle.Text();
     readonly RichTextBox summary = DesktopStyle.TextArea();
@@ -42,12 +48,17 @@ sealed class HotspotForm : Form
     readonly Button collect = DesktopStyle.Button("采集诊断", true);
     readonly Button copyJson = DesktopStyle.Button("复制诊断 JSON");
     readonly Timer refresh = new Timer();
+    readonly ComboBox closeBehavior = new ComboBox {
+        DropDownStyle = ComboBoxStyle.DropDownList, Width = 165, AccessibleName = "点击关闭按钮时"
+    };
+    readonly NotifyIcon tray = new NotifyIcon();
+    readonly ContextMenuStrip trayMenu = new ContextMenuStrip();
     DesktopCard joinCard;
     TableLayoutPanel overviewCards;
     Worker worker;
     WorkerReply result = new WorkerReply { Phase = "idle" };
     string imageData, lastIssue;
-    bool busy, diagnosing, permitClose, connectionLost, revealed, hasCollected;
+    bool busy, diagnosing, exitRequested, closingSession, permitClose, connectionLost, revealed, hasCollected;
 
     public HotspotForm(bool administrator)
     {
@@ -90,6 +101,17 @@ sealed class HotspotForm : Form
         CreateSettings();
         CreateAbout();
         SelectPage(overview, 0);
+        trayMenu.Items.Add("主界面", null, (_, __) => ShowFromTray(overview, 0));
+        trayMenu.Items.Add("关于", null, (_, __) => ShowFromTray(about, 3));
+        trayMenu.Items.Add("退出", null, (_, __) => {
+            exitRequested = true;
+            Close();
+        });
+        tray.ContextMenuStrip = trayMenu;
+        tray.Icon = appIcon ?? SystemIcons.Application;
+        tray.Text = Text;
+        tray.DoubleClick += (_, __) => ShowFromTray(overview, 0);
+        tray.Visible = true;
 
         prepare.Click += async (_, __) => await Execute("prepare");
         start.Click += async (_, __) => {
@@ -154,6 +176,7 @@ sealed class HotspotForm : Form
         control.AddRow(state);
         context.ForeColor = DesktopStyle.Muted;
         control.AddRow(context);
+        control.AddRow(speed);
         control.AddRow(DesktopStyle.Actions(prepare, start, status, stop));
         issue.ForeColor = DesktopStyle.Muted;
         control.AddRow(issue);
@@ -166,6 +189,21 @@ sealed class HotspotForm : Form
         overviewCards.Controls.Add(joinCard, 0, 1);
         overview.AddSection(overviewCards);
         overview.ClientSizeChanged += (_, __) => FitOverview();
+
+        var deviceCard = new DesktopCard();
+        deviceCard.AddRow(DesktopStyle.Text("当前连接设备", 13, true));
+        deviceCard.AddRow(deviceCount);
+        devices.Columns.Add("主机名");
+        devices.Columns.Add("IP 地址");
+        devices.Columns.Add("MAC 地址");
+        devices.SizeChanged += (_, __) => {
+            int width = Math.Max(0, devices.ClientSize.Width - SystemInformation.VerticalScrollBarWidth);
+            devices.Columns[0].Width = width * 25 / 100;
+            devices.Columns[2].Width = width * 32 / 100;
+            devices.Columns[1].Width = width - devices.Columns[0].Width - devices.Columns[2].Width;
+        };
+        deviceCard.AddRow(devices);
+        overview.AddSection(deviceCard);
     }
 
     void FitOverview() {
@@ -229,6 +267,10 @@ sealed class HotspotForm : Form
         foreach (int seconds in DesktopPreferences.RefreshChoices) interval.Items.Add(seconds + " 秒");
         interval.SelectedIndex = Array.IndexOf(DesktopPreferences.RefreshChoices, settings.RefreshSeconds);
         startup.AddRow(interval);
+        startup.AddRow(DesktopStyle.Text("点击关闭按钮时", 10, true));
+        closeBehavior.Items.AddRange(new object[] { "每次询问", "缩小至托盘", "退出软件" });
+        closeBehavior.SelectedIndex = (int)settings.CloseBehavior;
+        startup.AddRow(closeBehavior);
         startup.AddRow(settingsState);
         preferences.AddSection(startup);
 
@@ -248,6 +290,10 @@ sealed class HotspotForm : Form
         interval.SelectedIndexChanged += (_, __) => {
             settings.RefreshSeconds = DesktopPreferences.RefreshChoices[interval.SelectedIndex];
             refresh.Interval = settings.RefreshSeconds * 1000;
+            SaveSettings();
+        };
+        closeBehavior.SelectedIndexChanged += (_, __) => {
+            settings.CloseBehavior = (CloseAction)closeBehavior.SelectedIndex;
             SaveSettings();
         };
     }
@@ -282,7 +328,7 @@ sealed class HotspotForm : Form
     }
 
     async Task CollectDiagnostics() {
-        if (diagnosing) return;
+        if (diagnosing || exitRequested) return;
         diagnosing = true;
         collect.Enabled = false;
         diagnosticState.Text = "正在采集只读网络状态…";
@@ -305,11 +351,12 @@ sealed class HotspotForm : Form
         } finally {
             diagnosing = false;
             collect.Enabled = true;
+            FinishPendingExit();
         }
     }
 
     async Task Execute(string command) {
-        if (busy) return;
+        if (busy || (exitRequested && command != "quit")) return;
         busy = true;
         if (command != "snapshot") Render();
         try {
@@ -341,6 +388,7 @@ sealed class HotspotForm : Form
         } finally {
             busy = false;
             Render();
+            if (command != "quit") FinishPendingExit();
         }
     }
 
@@ -356,14 +404,58 @@ sealed class HotspotForm : Form
         historyText.ScrollToCaret();
     }
 
+    void ShowFromTray(DesktopPage page, int index) {
+        if (exitRequested) return;
+        SelectPage(page, index);
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    void FinishPendingExit() {
+        if (exitRequested && !busy && !diagnosing)
+            BeginInvoke(new Action(() => { if (exitRequested && !IsDisposed) Close(); }));
+    }
+
     async void CloseSession(object sender, FormClosingEventArgs eventArgs) {
-        if (permitClose || worker == null && !busy && !diagnosing) return;
+        if (permitClose || eventArgs.CloseReason == CloseReason.WindowsShutDown ||
+            eventArgs.CloseReason == CloseReason.TaskManagerClosing) return;
+        if (!exitRequested && eventArgs.CloseReason == CloseReason.UserClosing) {
+            var action = settings.CloseBehavior;
+            if (action == CloseAction.Ask) {
+                using (var prompt = new ClosePrompt(Icon)) {
+                    var choice = prompt.ShowDialog(this);
+                    if (choice != DialogResult.Yes && choice != DialogResult.No) {
+                        eventArgs.Cancel = true;
+                        return;
+                    }
+                    action = choice == DialogResult.Yes ? CloseAction.Tray : CloseAction.Exit;
+                    if (prompt.Remember) closeBehavior.SelectedIndex = (int)action;
+                }
+            }
+            if (action == CloseAction.Tray) {
+                eventArgs.Cancel = true;
+                Hide();
+                return;
+            }
+        }
+        if (worker == null && !busy && !diagnosing && !closingSession) return;
         eventArgs.Cancel = true;
-        if (busy || diagnosing) return;
+        exitRequested = true;
+        refresh.Stop();
+        if (busy || diagnosing || closingSession) return;
+        closingSession = true;
+        // Let the first FormClosing event finish before another Close call.
+        await Task.Yield();
         await Execute("quit");
+        closingSession = false;
         if (result.Phase == "idle" && !connectionLost) {
             permitClose = true;
             Close();
+        } else {
+            exitRequested = false;
+            ShowFromTray(overview, 0);
+            Render();
         }
     }
 
@@ -381,8 +473,45 @@ sealed class HotspotForm : Form
         start.Enabled = !busy && administrator && result.Phase == "planned";
         stop.Enabled = !busy && Running;
         status.Enabled = !busy && Active;
-        refresh.Enabled = Active;
+        refresh.Enabled = Active && !exitRequested;
         RenderJoin();
+        RenderTelemetry();
+    }
+
+    void RenderTelemetry() {
+        var rate = Running ? result.Speed : null;
+        speed.Text = rate == null
+            ? (Running ? "PPPoE 上下行速率  暂无数据" : "PPPoE 上下行速率  热点启动后显示")
+            : "PPPoE 总速率  上传 " + FormatSpeed(rate.Upload) + "  下载 " + FormatSpeed(rate.Download);
+
+        var clients = Running ? result.Clients : null;
+        deviceCount.Text = clients == null
+            ? (Running ? "暂时无法读取设备列表。" : "热点启动后显示已连接的设备。")
+            : clients.Length == 0 ? "当前没有设备连接。" : $"已连接 {clients.Length} 台设备";
+        var rows = Array.ConvertAll(clients ?? Array.Empty<HotspotClient>(), client => new[] {
+            DisplayValue(client.Name), DisplayValue(string.Join(", ", client.Addresses ?? Array.Empty<string>())),
+            DisplayValue(client.Mac)
+        });
+        devices.Visible = rows.Length > 0;
+        bool same = rows.Length == devices.Items.Count;
+        for (int row = 0; same && row < rows.Length; row++)
+            for (int column = 0; same && column < rows[row].Length; column++)
+                same = rows[row][column] == devices.Items[row].SubItems[column].Text;
+        if (same) return;
+
+        devices.BeginUpdate();
+        devices.Items.Clear();
+        foreach (var row in rows) devices.Items.Add(new ListViewItem(row));
+        devices.EndUpdate();
+    }
+
+    static string DisplayValue(string value) => string.IsNullOrWhiteSpace(value) ? "未提供" : value;
+
+    static string FormatSpeed(double bitsPerSecond) {
+        if (bitsPerSecond >= 1000000000) return (bitsPerSecond / 1000000000).ToString("0.##") + " Gbps";
+        if (bitsPerSecond >= 1000000) return (bitsPerSecond / 1000000).ToString("0.##") + " Mbps";
+        if (bitsPerSecond >= 1000) return (bitsPerSecond / 1000).ToString("0.##") + " Kbps";
+        return bitsPerSecond.ToString("0") + " bps";
     }
 
     void RenderJoin() {
@@ -428,6 +557,9 @@ sealed class HotspotForm : Form
 
     protected override void Dispose(bool disposing) {
         if (disposing) {
+            tray.Visible = false;
+            tray.Dispose();
+            trayMenu.Dispose();
             refresh.Dispose();
             qr.Image?.Dispose();
             worker?.Dispose();
