@@ -45,7 +45,7 @@ printf '[assembly: System.Reflection.AssemblyInformationalVersion("%s")]\n[assem
   "-lib:$references" -r:mscorlib.dll -r:System.dll -r:System.Core.dll \
   -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll \
   -r:System.Xml.dll -target:winexe -platform:x64 \
-  -win32manifest:windows-lite/PppoeHotspot.manifest \
+  -win32manifest:windows-lite/PppoeHotspot.manifest -win32icon:windows-lite/PppoeHotspot.ico \
   "-resource:$work/worker.sha256,Worker.Sha256" \
   "-out:$work/PppoeHotspot.exe" windows-lite/*.cs "$work/AssemblyVersion.cs"
 

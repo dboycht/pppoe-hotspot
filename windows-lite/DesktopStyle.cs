@@ -21,10 +21,13 @@ static class DesktopStyle
     };
 
     public static Button Button(string text, bool primary = false) {
-        var button = new Button {
-            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Text = text, UseMnemonic = false,
-            Padding = new Padding(13, 6, 13, 6), Margin = new Padding(0, 0, 8, 6)
-        };
+        Button button = primary && !HighContrast ? new PrimaryButton() : new Button();
+        button.AutoSize = true;
+        button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        button.Text = text;
+        button.UseMnemonic = false;
+        button.Padding = new Padding(13, 6, 13, 6);
+        button.Margin = new Padding(0, 0, 8, 6);
         if (!HighContrast) {
             button.FlatStyle = FlatStyle.Flat;
             button.FlatAppearance.BorderColor = primary ? Blue : Border;
@@ -50,6 +53,37 @@ static class DesktopStyle
         Font = new Font(monospace ? "Consolas" : "Segoe UI", 10),
         AccessibleName = monospace ? "JSON 诊断报告" : "详细信息"
     };
+}
+
+// WinForms supplies its own disabled text color even when ForeColor is white.
+// Paint the accent button explicitly while retaining Button input and focus.
+sealed class PrimaryButton : Button
+{
+    static readonly Color HoverColor = Color.FromArgb(0, 82, 158);
+    static readonly Color PressedColor = Color.FromArgb(0, 66, 133);
+    static readonly Color DisabledColor = Color.FromArgb(94, 112, 136);
+
+    protected override void OnPaint(PaintEventArgs e) {
+        bool highContrast = SystemInformation.HighContrast;
+        bool hovered = ClientRectangle.Contains(PointToClient(Cursor.Position));
+        bool pressed = hovered && Capture && (Control.MouseButtons & MouseButtons.Left) != 0;
+        Color background = highContrast ? (Enabled ? SystemColors.Highlight : SystemColors.Control)
+            : !Enabled ? DisabledColor : pressed ? PressedColor : hovered ? HoverColor : DesktopStyle.Blue;
+        Color foreground = highContrast ? (Enabled ? SystemColors.HighlightText : SystemColors.GrayText) : Color.White;
+        e.Graphics.Clear(background);
+        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, foreground,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+            TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
+        if (Enabled && Focused && ShowFocusCues) {
+            var focus = Rectangle.Inflate(ClientRectangle, -3, -3);
+            if (focus.Width > 0 && focus.Height > 0)
+                ControlPaint.DrawFocusRectangle(e.Graphics, focus, foreground, background);
+        }
+    }
+
+    protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Invalidate(); }
 }
 
 // Each card sizes to its content. Text is remeasured whenever the card width

@@ -13,6 +13,7 @@ sealed class HotspotForm : Form
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "开发构建";
 
     readonly bool administrator;
+    readonly Icon appIcon;
     readonly DesktopPreferences settings = DesktopPreferences.Load();
     readonly DesktopPage overview = new DesktopPage();
     readonly DesktopPage diagnostics = new DesktopPage(fill: true);
@@ -52,6 +53,8 @@ sealed class HotspotForm : Form
     {
         this.administrator = administrator;
         Text = "PPPoE 热点";
+        appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        if (appIcon != null) Icon = appIcon;
         Font = new Font("Segoe UI", 10);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -433,6 +436,7 @@ sealed class HotspotForm : Form
             diagnostics.Dispose();
             preferences.Dispose();
             about.Dispose();
+            appIcon?.Dispose();
         }
         base.Dispose(disposing);
     }
