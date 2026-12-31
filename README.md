@@ -6,6 +6,8 @@
 
 在 Windows 11 x64 上双击 `PppoeHotspot.exe`。启动时可同意以管理员身份重开，也可继续只读预检。预检通过后点击「启动热点」并确认，窗口会显示手机连接二维码和临时密码。用「停止热点」退出会话，关闭窗口也会尝试停止本次会话。
 
+「诊断」可单独采集只读网络快照，查看 PPPoE、默认路由、无线网卡、WinRT 与 ICS 的摘要，或复制脱敏 JSON。操作记录仅保存在当前窗口内。「设置」可保存启动时自动预检和状态更新频率。「关于」显示当前版本和运行技术栈。
+
 窗口使用 C# WinForms 和 .NET Framework 4.8，热点控制复用 Go/WinRT 后端。将 `PppoeHotspot.exe`、`PppoeHotspot.exe.config` 和 `pppoe-hotspot-worker.exe` 放在同一个目录。
 
 从项目根目录使用 Go 1.26+、Roslyn 和 .NET Framework 4.8 引用程序集构建。两份可执行文件应显示为 Windows x64 可执行程序，窗口入口为 GUI 子系统。

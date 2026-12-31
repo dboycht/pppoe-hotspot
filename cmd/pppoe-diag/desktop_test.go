@@ -4,12 +4,41 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image/png"
 	"strings"
 	"testing"
 
 	"github.com/dboycht/pppoe-hotspot/internal/control"
+	"github.com/dboycht/pppoe-hotspot/internal/diagnostic"
 )
+
+func TestDesktopDiagnosticEnvelope(t *testing.T) {
+	var output bytes.Buffer
+	capture := func() (diagnostic.Report, error) { return diagnostic.Simulate(), nil }
+	if code := writeDesktopDiagnostic(&output, capture); code != 0 {
+		t.Fatalf("diagnostics returned %d", code)
+	}
+	var reply struct {
+		JSON string `json:"diagnostic_json"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &reply); err != nil {
+		t.Fatal(err)
+	}
+	var report diagnostic.Report
+	if err := json.Unmarshal([]byte(reply.JSON), &report); err != nil || !report.Simulated || len(report.Probes) == 0 {
+		t.Fatalf("invalid diagnostic report: %v", err)
+	}
+	output.Reset()
+	fail := func() (diagnostic.Report, error) { return diagnostic.Report{}, errors.New("unavailable") }
+	if code := writeDesktopDiagnostic(&output, fail); code != 1 {
+		t.Fatalf("failed diagnostics returned %d", code)
+	}
+	var failure desktopReply
+	if err := json.Unmarshal(output.Bytes(), &failure); err != nil || failure.Error != "unavailable" {
+		t.Fatalf("invalid failure response: %v", err)
+	}
+}
 
 func desktopReplies(t *testing.T, commands string, admin bool) []desktopReply {
 	t.Helper()

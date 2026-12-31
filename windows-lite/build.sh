@@ -36,13 +36,18 @@ digest=${digest%%[[:space:]]*}
 [[ "$digest" =~ ^[[:xdigit:]]{64}$ ]]
 printf '%s\n' "$digest" > "$work/worker.sha256"
 
+version=$(awk -F '"' '/^const Version = "/ { print $2 }' internal/diagnostic/model.go)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+printf '[assembly: System.Reflection.AssemblyInformationalVersion("%s")]\n[assembly: System.Reflection.AssemblyFileVersion("%s.0")]\n' \
+  "$version" "$version" > "$work/AssemblyVersion.cs"
+
 "$dotnet_path" "$roslyn_path" -nologo -noconfig -nostdlib -optimize+ -warnaserror+ \
   "-lib:$references" -r:mscorlib.dll -r:System.dll -r:System.Core.dll \
   -r:System.Drawing.dll -r:System.Windows.Forms.dll -r:System.Runtime.Serialization.dll \
   -r:System.Xml.dll -target:winexe -platform:x64 \
   -win32manifest:windows-lite/PppoeHotspot.manifest \
   "-resource:$work/worker.sha256,Worker.Sha256" \
-  "-out:$work/PppoeHotspot.exe" windows-lite/*.cs
+  "-out:$work/PppoeHotspot.exe" windows-lite/*.cs "$work/AssemblyVersion.cs"
 
 mkdir -p "$output"
 cp "$work/PppoeHotspot.exe" "$work/pppoe-hotspot-worker.exe" windows-lite/PppoeHotspot.exe.config "$output/"

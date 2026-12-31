@@ -18,16 +18,20 @@ import (
 )
 
 type desktopReply struct {
-	Phase    control.Phase `json:"phase"`
-	Error    string        `json:"error,omitempty"`
-	SSID     string        `json:"ssid,omitempty"`
-	Password string        `json:"password,omitempty"`
-	QR       []byte        `json:"qr,omitempty"`
+	Phase          control.Phase `json:"phase"`
+	Error          string        `json:"error,omitempty"`
+	SSID           string        `json:"ssid,omitempty"`
+	Password       string        `json:"password,omitempty"`
+	QR             []byte        `json:"qr,omitempty"`
+	DiagnosticJSON string        `json:"diagnostic_json,omitempty"`
 }
 
 func desktopMain(args []string) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	if len(args) == 1 && args[0] == "--diagnose" {
+		return writeDesktopDiagnostic(os.Stdout, captureReport)
+	}
 	if len(args) == 1 && args[0] == "--simulate" {
 		return runDesktop(ctx, os.Stdin, os.Stdout, simulatedExperiment(), true)
 	}

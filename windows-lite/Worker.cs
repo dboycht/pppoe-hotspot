@@ -17,6 +17,7 @@ sealed class WorkerReply
     [DataMember(Name = "ssid")] public string Ssid { get; set; }
     [DataMember(Name = "password")] public string Password { get; set; }
     [DataMember(Name = "qr")] public string Qr { get; set; }
+    [DataMember(Name = "diagnostic_json")] public string DiagnosticJson { get; set; }
 }
 
 sealed class Worker : IDisposable
@@ -24,7 +25,7 @@ sealed class Worker : IDisposable
     readonly Process process;
     readonly DataContractJsonSerializer serializer = new DataContractJsonSerializer(typeof(WorkerReply));
 
-    public Worker()
+    public Worker(bool diagnostics = false)
     {
         string path = Path.Combine(Application.StartupPath, "pppoe-hotspot-worker.exe");
         using (var executable = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -34,6 +35,7 @@ sealed class Worker : IDisposable
             if (!string.Equals(actual, stamp.ReadToEnd().Trim(), StringComparison.OrdinalIgnoreCase))
                 throw new IOException("热点控制组件与此程序版本不匹配。请使用同一次构建中的两个文件。");
             process = Process.Start(new ProcessStartInfo(path) {
+                Arguments = diagnostics ? "--diagnose" : "",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WorkingDirectory = Application.StartupPath,
