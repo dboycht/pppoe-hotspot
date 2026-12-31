@@ -122,6 +122,38 @@ sealed class DesktopCard : TableLayoutPanel
     }
 }
 
+// Keep the settings cards in the scrolling control itself. Its last child's
+// bottom edge determines the scroll range, even after a width or DPI change.
+sealed class SettingsPage : FlowLayoutPanel
+{
+    public SettingsPage() {
+        Dock = DockStyle.Fill;
+        Padding = new Padding(24, 18, 24, 15);
+        BackColor = DesktopStyle.Canvas;
+        AutoScroll = true;
+        FlowDirection = FlowDirection.TopDown;
+        WrapContents = false;
+    }
+
+    public void AddSection(Control section) {
+        section.Dock = DockStyle.None;
+        Controls.Add(section);
+    }
+
+    protected override void OnLayout(LayoutEventArgs e) {
+        // Reserve the scrollbar gutter so showing the bar cannot rewrap the
+        // cards and repeatedly change their measured height.
+        int width = Math.Max(1, Width - Padding.Horizontal - SystemInformation.VerticalScrollBarWidth);
+        foreach (Control section in Controls) {
+            int available = Math.Max(1, width - section.Margin.Horizontal);
+            var bound = new Size(available, 0);
+            if (section.MaximumSize != bound) section.MaximumSize = bound;
+            if (section.MinimumSize != bound) section.MinimumSize = bound;
+        }
+        base.OnLayout(e);
+    }
+}
+
 sealed class DesktopPage : Panel
 {
     readonly Panel viewport = new Panel { Dock = DockStyle.Fill };

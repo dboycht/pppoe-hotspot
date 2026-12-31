@@ -17,7 +17,7 @@ sealed class HotspotForm : Form
     readonly DesktopPreferences settings = DesktopPreferences.Load();
     readonly DesktopPage overview = new DesktopPage();
     readonly DesktopPage diagnostics = new DesktopPage(fill: true);
-    readonly DesktopPage preferences = new DesktopPage();
+    readonly SettingsPage preferences = new SettingsPage();
     readonly DesktopPage about = new DesktopPage();
     readonly Panel content = new Panel { Dock = DockStyle.Fill };
     readonly List<Button> navigation = new List<Button>();
@@ -157,7 +157,7 @@ sealed class HotspotForm : Form
         menu.Controls.Add(button, 0, menu.RowCount++);
     }
 
-    void SelectPage(DesktopPage page, int selected) {
+    void SelectPage(Control page, int selected) {
         content.Controls.Clear();
         content.Controls.Add(page);
         for (int i = 0; i < navigation.Count; i++) {
@@ -282,6 +282,8 @@ sealed class HotspotForm : Form
         var apply = DesktopStyle.Button("保存热点设置");
         hotspot.AddRow(apply);
         var feedback = DesktopStyle.Text();
+        feedback.Visible = false;
+        feedback.TextChanged += (_, __) => feedback.Visible = feedback.Text.Length != 0;
         hotspot.AddRow(feedback);
         apply.Click += (_, __) => {
             if (password.Text.Length != 0 && !System.Text.RegularExpressions.Regex.IsMatch(
@@ -310,6 +312,8 @@ sealed class HotspotForm : Form
         closeBehavior.Items.AddRange(new object[] { "每次询问", "缩小至托盘", "退出软件" });
         closeBehavior.SelectedIndex = (int)settings.CloseBehavior;
         startup.AddRow(closeBehavior);
+        settingsState.Visible = settingsState.Text.Length != 0;
+        settingsState.TextChanged += (_, __) => settingsState.Visible = settingsState.Text.Length != 0;
         startup.AddRow(settingsState);
         preferences.AddSection(startup);
 
