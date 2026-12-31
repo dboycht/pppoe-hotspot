@@ -46,15 +46,31 @@ func selectTarget(in inventory) (targetEvidence, error) {
 	if in.IPv4 != diagnostic.OK || in.IPv6 != diagnostic.OK {
 		return targetEvidence{}, errors.New("The IPv4 and IPv6 default route baselines must both be readable.")
 	}
-	found := false
+	var lowest *uint64
+	holders := make(map[uint32]bool)
+	hasPPPoEIPv4 := false
 	for _, entry := range in.Routes {
-		if entry.Index != index || entry.Metric == nil || (entry.Family != 4 && entry.Family != 6) {
-			return targetEvidence{}, errors.New("A default route has unknown cost or belongs to another interface.")
+		if entry.Metric == nil || (entry.Family != 4 && entry.Family != 6) {
+			return targetEvidence{}, errors.New("A default route has unknown cost.")
 		}
-		found = found || entry.Family == 4
+		if entry.Family != 4 {
+			continue
+		}
+		if entry.Index == index {
+			hasPPPoEIPv4 = true
+		}
+		if lowest == nil || *entry.Metric < *lowest {
+			lowest = entry.Metric
+			holders = map[uint32]bool{entry.Index: true}
+		} else if *entry.Metric == *lowest {
+			holders[entry.Index] = true
+		}
 	}
-	if !found {
+	if !hasPPPoEIPv4 {
 		return targetEvidence{}, errors.New("The PPPoE interface has no observed IPv4 default route.")
+	}
+	if len(holders) != 1 || !holders[index] {
+		return targetEvidence{}, errors.New("The PPPoE interface does not carry the uniquely lowest-cost IPv4 default route.")
 	}
 	identity := sha256.Sum256([]byte(fmt.Sprintf("%d/%s", index, in.RAS[0].Address)))
 	return targetEvidence{index, hex.EncodeToString(identity[:])}, nil

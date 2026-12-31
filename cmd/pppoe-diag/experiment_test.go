@@ -24,10 +24,15 @@ func TestSelectTargetRejectsAlternateRoutesAndSharing(t *testing.T) {
 		name   string
 		change func(*inventory)
 	}{
-		{"alternate IPv6", func(in *inventory) {
+		{"lower-cost other IPv4", func(in *inventory) {
 			cost := uint64(12)
-			in.Routes = append(in.Routes, route{5678, 6, &cost})
+			in.Routes = append(in.Routes, route{5678, 4, &cost})
 		}},
+		{"tied other IPv4", func(in *inventory) {
+			cost := uint64(25)
+			in.Routes = append(in.Routes, route{5678, 4, &cost})
+		}},
+		{"unknown route cost", func(in *inventory) { in.Routes = append(in.Routes, route{5678, 4, nil}) }},
 		{"active ICS", func(in *inventory) { in.Sharing = []sharing{{1234, 0}} }},
 		{"multiple PPPoE", func(in *inventory) { in.RAS = append(in.RAS, in.RAS[0]) }},
 		{"ambiguous match", func(in *inventory) { in.Addresses[in.RAS[0].Address] = []uint32{1234, 5678} }},
@@ -39,6 +44,16 @@ func TestSelectTargetRejectsAlternateRoutesAndSharing(t *testing.T) {
 				t.Fatal("unsafe baseline accepted")
 			}
 		})
+	}
+}
+
+func TestSelectTargetAllowsHigherCostOtherDefaultRoutes(t *testing.T) {
+	in := eligibleInventory()
+	highIPv4, highIPv6 := uint64(13482), uint64(281)
+	in.Routes = append(in.Routes, route{5678, 4, &highIPv4}, route{5678, 6, &highIPv6})
+	target, err := selectTarget(in)
+	if err != nil || target.index != 1234 {
+		t.Fatalf("baseline %+v: %v", target, err)
 	}
 }
 
