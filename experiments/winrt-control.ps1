@@ -98,6 +98,9 @@ function Get-Candidate([uint32]$index, [string]$nicType) {
 
     $known = @(foreach ($item in $script:networkInformation::GetConnectionProfiles()) {
         if ($null -ne $item.NetworkAdapter -and [guid]$item.NetworkAdapter.NetworkAdapterId -eq $guid) {
+            # Known Wi-Fi profiles can include saved networks on this adapter.
+            # Only profiles with Internet access can compete with the preferred one.
+            if ($nicType -eq 'Wireless80211' -and [int]$item.GetNetworkConnectivityLevel() -ne 3) { continue }
             $item
         }
     })
