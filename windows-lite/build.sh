@@ -24,7 +24,17 @@ export DOTNET_CLI_HOME="$work"
 
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
   -ldflags="-X main.defaultMode=desktop-worker" -o "$work/pppoe-hotspot-worker.exe" ./cmd/pppoe-diag
-shasum -a 256 "$work/pppoe-hotspot-worker.exe" | awk '{ print $1 }' > "$work/worker.sha256"
+if command -v sha256sum >/dev/null 2>&1; then
+  digest=$(sha256sum "$work/pppoe-hotspot-worker.exe")
+elif command -v shasum >/dev/null 2>&1; then
+  digest=$(shasum -a 256 "$work/pppoe-hotspot-worker.exe")
+else
+  printf 'Install sha256sum or shasum to verify the desktop worker.\n' >&2
+  exit 1
+fi
+digest=${digest%%[[:space:]]*}
+[[ "$digest" =~ ^[[:xdigit:]]{64}$ ]]
+printf '%s\n' "$digest" > "$work/worker.sha256"
 
 "$dotnet_path" "$roslyn_path" -nologo -noconfig -nostdlib -optimize+ -warnaserror+ \
   "-lib:$references" -r:mscorlib.dll -r:System.dll -r:System.Core.dll \
