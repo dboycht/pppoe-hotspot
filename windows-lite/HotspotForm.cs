@@ -15,9 +15,9 @@ sealed class HotspotForm : Form
     readonly bool administrator;
     readonly Icon appIcon;
     readonly DesktopPreferences settings = DesktopPreferences.Load();
-    readonly DesktopPage overview = new DesktopPage();
+    readonly SectionPage overview = new SectionPage();
     readonly DesktopPage diagnostics = new DesktopPage(fill: true);
-    readonly SettingsPage preferences = new SettingsPage();
+    readonly SectionPage preferences = new SectionPage();
     readonly DesktopPage about = new DesktopPage();
     readonly Panel content = new Panel { Dock = DockStyle.Fill };
     readonly List<Button> navigation = new List<Button>();
@@ -27,7 +27,7 @@ sealed class HotspotForm : Form
     readonly Label joinDetails = DesktopStyle.Text();
     readonly Label speed = DesktopStyle.Text();
     readonly Label deviceCount = DesktopStyle.Text();
-    readonly ListView devices = new ListView {
+    readonly ListView devices = new DeviceList {
         AccessibleName = "当前连接设备", View = View.Details, HeaderStyle = ColumnHeaderStyle.Nonclickable,
         FullRowSelect = true, MultiSelect = false, Dock = DockStyle.Top, Height = 150
     };
@@ -203,8 +203,8 @@ sealed class HotspotForm : Form
 
     void CreateOverview() {
         overview.AddSection(DesktopStyle.Text("热点", 24, true));
-        overviewCards = new TableLayoutPanel {
-            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0)
+        overviewCards = new OverviewGrid {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0)
         };
         var control = new DesktopCard();
         control.AddRow(DesktopStyle.Text("共享的上网连接", 10, true));
@@ -220,6 +220,7 @@ sealed class HotspotForm : Form
         control.AddRow(state);
         context.ForeColor = DesktopStyle.Muted;
         control.AddRow(context);
+        speed.Margin = new Padding(0, 4, 0, 8);
         control.AddRow(speed);
         control.AddRow(DesktopStyle.Actions(prepare, start, status, stop));
         issue.ForeColor = DesktopStyle.Muted;
@@ -261,7 +262,8 @@ sealed class HotspotForm : Form
 
     void FitOverview() {
         if (overviewCards == null || !overview.IsHandleCreated) return;
-        bool sideBySide = overview.ClientSize.Width >= (int)(700 * DeviceDpi / 96.0);
+        // A vertical scrollbar must not toggle the breakpoint as cards reflow.
+        bool sideBySide = overview.Width >= (int)(700 * DeviceDpi / 96.0);
         int columns = sideBySide ? 2 : 1;
         if (overviewCards.ColumnStyles.Count == columns) return;
         overviewCards.SuspendLayout();
@@ -309,20 +311,16 @@ sealed class HotspotForm : Form
 
     void CreateSettings() {
         preferences.AddSection(DesktopStyle.Text("设置", 24, true));
-        var inputMargin = new Padding(3, 3, 3, 11);
         var hotspot = new DesktopCard();
         hotspot.AddRow(DesktopStyle.Text("热点频段和密码", 13, true));
         var bands = new[] { "auto", "2.4", "5" };
-        var band = new ComboBox {
-            DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "热点频段", Margin = inputMargin
-        };
+        var band = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "热点频段" };
         band.Items.AddRange(new object[] { "自动", "2.4 GHz", "5 GHz" });
         band.SelectedIndex = Array.IndexOf(bands, settings.Band);
         hotspot.AddRow(band);
         hotspot.AddRow(DesktopStyle.Text("热点密码（留空时，每次启动随机生成）"));
         var password = new TextBox {
-            UseSystemPasswordChar = true, Width = 240, AccessibleName = "热点密码", Text = settings.Password,
-            Margin = inputMargin
+            UseSystemPasswordChar = true, Width = 240, AccessibleName = "热点密码", Text = settings.Password
         };
         hotspot.AddRow(password);
         var apply = DesktopStyle.Button("保存热点设置");
@@ -349,8 +347,7 @@ sealed class HotspotForm : Form
         startup.AddRow(keepPrepare);
         startup.AddRow(DesktopStyle.Text("热点状态更新频率", 10, true));
         var interval = new ComboBox {
-            DropDownStyle = ComboBoxStyle.DropDownList, Width = 126, AccessibleName = "热点状态更新频率",
-            Margin = inputMargin
+            DropDownStyle = ComboBoxStyle.DropDownList, Width = 126, AccessibleName = "热点状态更新频率"
         };
         foreach (int seconds in DesktopPreferences.RefreshChoices) interval.Items.Add(seconds + " 秒");
         interval.SelectedIndex = Array.IndexOf(DesktopPreferences.RefreshChoices, settings.RefreshSeconds);
@@ -358,7 +355,6 @@ sealed class HotspotForm : Form
         startup.AddRow(DesktopStyle.Text("点击关闭按钮时", 10, true));
         closeBehavior.Items.AddRange(new object[] { "每次询问", "缩小至托盘", "退出软件" });
         closeBehavior.SelectedIndex = (int)settings.CloseBehavior;
-        closeBehavior.Margin = inputMargin;
         startup.AddRow(closeBehavior);
         settingsState.Visible = settingsState.Text.Length != 0;
         settingsState.TextChanged += (_, __) => settingsState.Visible = settingsState.Text.Length != 0;
@@ -499,7 +495,7 @@ sealed class HotspotForm : Form
         historyText.ScrollToCaret();
     }
 
-    void ShowFromTray(DesktopPage page, int index) {
+    void ShowFromTray(Control page, int index) {
         if (exitRequested) return;
         SelectPage(page, index);
         Show();

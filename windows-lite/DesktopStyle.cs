@@ -105,6 +105,7 @@ sealed class DesktopCard : TableLayoutPanel
     }
 
     public void AddRow(Control control) {
+        if (control is ComboBox || control is TextBox) control.Margin = new Padding(3, 3, 3, 11);
         RowStyles.Add(new RowStyle(SizeType.AutoSize));
         wrapWidth = 0;
         Controls.Add(control, 0, RowCount++);
@@ -134,13 +135,23 @@ sealed class DesktopCard : TableLayoutPanel
     }
 }
 
-// Keep the settings cards in the scrolling control itself. Its last child's
+sealed class DeviceList : ListView
+{
+    public DeviceList() { DoubleBuffered = true; }
+}
+
+sealed class OverviewGrid : TableLayoutPanel
+{
+    public OverviewGrid() { DoubleBuffered = true; }
+}
+
+// Keep the cards in the scrolling control itself. Its last child's
 // bottom edge determines the scroll range, even after a width or DPI change.
-sealed class SettingsPage : FlowLayoutPanel
+sealed class SectionPage : FlowLayoutPanel
 {
     int sectionWidth;
 
-    public SettingsPage() {
+    public SectionPage() {
         DoubleBuffered = true;
         Dock = DockStyle.Fill;
         Padding = new Padding(24, 18, 24, 15);
