@@ -8,7 +8,7 @@ try {
 
 try {
     Import-Module (Join-Path $PSHOME 'Modules\NetAdapter\NetAdapter.psd1')
-    $r.WiFi = @(Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceType -eq 71 } | ForEach-Object {
+    $r.WiFi = @(Get-NetAdapter | Where-Object { $_.InterfaceType -eq 71 -and [string]$_.Status -ne 'Not Present' } | ForEach-Object {
         @{
             Index = [uint32]$_.InterfaceIndex
             Physical = [bool]$_.HardwareInterface
