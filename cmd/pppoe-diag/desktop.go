@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,15 +18,33 @@ import (
 	"github.com/dboycht/pppoe-hotspot/internal/control"
 )
 
+var hotspotPassword = regexp.MustCompile(`^[!-~][ -~]{6,61}[!-~]$`)
+
+type startSettings struct {
+	Band     string `json:"band"`
+	Password string `json:"password"`
+}
+
+func parseStartSettings(payload string) (startSettings, error) {
+	var s startSettings
+	if err := json.Unmarshal([]byte(payload), &s); err != nil ||
+		(s.Band != "auto" && s.Band != "2.4" && s.Band != "5") ||
+		(s.Password != "" && !hotspotPassword.MatchString(s.Password)) {
+		return startSettings{}, errors.New("Invalid hotspot band or password.")
+	}
+	return s, nil
+}
+
 type desktopReply struct {
-	Phase          control.Phase    `json:"phase"`
-	Error          string           `json:"error,omitempty"`
-	SSID           string           `json:"ssid,omitempty"`
-	Password       string           `json:"password,omitempty"`
-	QR             []byte           `json:"qr,omitempty"`
-	DiagnosticJSON string           `json:"diagnostic_json,omitempty"`
-	Clients        *[]desktopClient `json:"clients,omitempty"`
-	Speed          *trafficSpeed    `json:"speed,omitempty"`
+	Upstream       control.Candidate `json:"upstream,omitempty"`
+	Phase          control.Phase     `json:"phase"`
+	Error          string            `json:"error,omitempty"`
+	SSID           string            `json:"ssid,omitempty"`
+	Password       string            `json:"password,omitempty"`
+	QR             []byte            `json:"qr,omitempty"`
+	DiagnosticJSON string            `json:"diagnostic_json,omitempty"`
+	Clients        *[]desktopClient  `json:"clients,omitempty"`
+	Speed          *trafficSpeed     `json:"speed,omitempty"`
 }
 
 type desktopClient struct {
@@ -132,16 +151,35 @@ func runDesktop(ctx context.Context, input io.Reader, output io.Writer, adapter 
 			command = strings.TrimPrefix(command, "\ufeff")
 			var err error
 			var details bytes.Buffer
+			payload, configured := strings.CutPrefix(command, "start ")
+			if configured {
+				command = "start"
+			}
 			switch command {
-			case "prepare":
+			case "prepare", "prepare-wifi", "prepare-ethernet":
+				candidate := pppoeChoice
+				if command == "prepare-wifi" {
+					candidate = wifiChoice
+				} else if command == "prepare-ethernet" {
+					candidate = ethernetChoice
+				}
 				notice = ""
-				plan, err = controller.Prepare(ctx, pppoeChoice)
+				plan, err = controller.Prepare(ctx, candidate)
 			case "start":
 				if !administrator {
 					err = errors.New("Administrator permission is required to start the hotspot.")
 					break
 				}
-				err = controller.Start(ctx, control.Confirmation{PlanID: plan.ID, Candidate: pppoeChoice})
+				var settings startSettings
+				if configured {
+					settings, err = parseStartSettings(payload)
+					if err != nil {
+						break
+					}
+				}
+				adapter.band, adapter.password = settings.Band, settings.Password
+				err = controller.Start(ctx, control.Confirmation{PlanID: plan.ID, Candidate: plan.Candidate})
+				adapter.password = ""
 				switch controller.Status().Phase {
 				case control.Running, control.UnknownOutcome:
 					if timer == nil {
@@ -161,7 +199,7 @@ func runDesktop(ctx context.Context, input io.Reader, output io.Writer, adapter 
 				err = fmt.Errorf("unrecognized desktop command")
 			}
 			writeExperimentError(&details, adapter, err)
-			reply := desktopReply{Phase: controller.Status().Phase, Error: notice + details.String()}
+			reply := desktopReply{Upstream: controller.Status().Candidate, Phase: controller.Status().Phase, Error: notice + details.String()}
 			if reply.Phase != control.Running {
 				traffic = trafficSampler{}
 			}

@@ -182,7 +182,7 @@ func simulatedExperiment() *experimentAdapter {
 	off, on := 2, 1
 	running := false
 	return &experimentAdapter{
-		discover: func(context.Context) (targetEvidence, error) { return targetEvidence{1, "simulated-route"}, nil },
+		discover: func(context.Context, control.Candidate) (targetEvidence, error) { return targetEvidence{1, "simulated-route"}, nil },
 		close:    func() {},
 		request: func(_ context.Context, req helperRequest) (helperReply, error) {
 			switch req.Action {

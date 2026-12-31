@@ -2,7 +2,7 @@
 <#
 Internal adapter. Start with powershell.exe -NoProfile -NonInteractive -Mta -File.
 Reads one newline-delimited JSON request at a time from stdin and writes one
-JSON response to stdout. The caller must supply a verified PPPoE IPv4 interface
+JSON response to stdout. The caller must supply a verified upstream IPv4 interface
 index. The inspect action binds the reviewed profile for a following start.
 The start action requires interface_index, ssid and passphrase. The status,
 stop, telemetry and quit actions require no other fields. EOF attempts verified cleanup.
@@ -77,16 +77,16 @@ function Get-OperationStatus($operation) {
     return [int]$task.Result.Status
 }
 
-function Get-Candidate([uint32]$index) {
+function Get-Candidate([uint32]$index, [string]$nicType) {
     $nics = @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object {
-        $_.NetworkInterfaceType -eq 'Ppp' -and $_.OperationalStatus -eq 'Up' -and
+        $_.NetworkInterfaceType -eq $nicType -and $_.OperationalStatus -eq 'Up' -and
             $_.Supports([System.Net.NetworkInformation.NetworkInterfaceComponent]::IPv4) -and
             $_.GetIPProperties().GetIPv4Properties().Index -eq $index
     })
-    if ($nics.Count -ne 1) { return @{ code = 'ppp_interface_unconfirmed' } }
+    if ($nics.Count -ne 1) { return @{ code = 'upstream_interface_unconfirmed' } }
     $guid = [guid]::Empty
     if (-not [guid]::TryParse($nics[0].Id, [ref]$guid) -or $guid -eq [guid]::Empty) {
-        return @{ code = 'ppp_interface_unconfirmed' }
+        return @{ code = 'upstream_interface_unconfirmed' }
     }
 
     $profile = $script:networkInformation::GetInternetConnectionProfile()
@@ -214,6 +214,7 @@ function Read-OwnedTelemetry($reply) {
     if ($reply.code -ne 'running') { return }
 
     $owner = $script:owner
+    $nicType = $owner.nicType
     try {
         $reply.clients = @(foreach ($client in $owner.manager.GetTetheringClients()) {
             $names = @($client.HostNames)
@@ -231,7 +232,7 @@ function Read-OwnedTelemetry($reply) {
 
     try {
         $nics = @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object {
-            $_.NetworkInterfaceType -eq 'Ppp' -and $_.OperationalStatus -eq 'Up' -and
+            $_.NetworkInterfaceType -eq $nicType -and $_.OperationalStatus -eq 'Up' -and
                 [guid]$_.Id -eq $owner.guid -and $_.Supports([System.Net.NetworkInformation.NetworkInterfaceComponent]::IPv4) -and
                 $_.GetIPProperties().GetIPv4Properties().Index -eq $owner.index
         })
@@ -267,7 +268,20 @@ function Invoke-Request($request, $reply) {
         $reply.code = 'invalid_interface_index'
         return
     }
-    $candidate = Get-Candidate $index
+    $nicType = 'Ppp'
+    if ($null -ne $request.PSObject.Properties['upstream']) {
+        switch -CaseSensitive ($request.upstream) {
+            'Wi-Fi' { $nicType = 'Wireless80211' }
+            'Ethernet' { $nicType = 'Ethernet' }
+            'PPPoE-1' { }
+            default { $reply.code = 'invalid_upstream'; return }
+        }
+    }
+    if ($nicType -eq 'Ethernet') {
+        $physical = @(Get-NetAdapter -Physical | Where-Object { $_.InterfaceIndex -eq $index -and $_.InterfaceType -eq 6 })
+        if ($physical.Count -ne 1) { $reply.code = 'upstream_interface_unconfirmed'; return }
+    }
+    $candidate = Get-Candidate $index $nicType
     $reply.code = $candidate.code
     if ($candidate.code -ne 'ready') { return }
 
@@ -301,13 +315,26 @@ function Invoke-Request($request, $reply) {
     $configuration.Ssid = $request.ssid
     $configuration.Passphrase = $request.passphrase
     $configuration.AuthenticationKind = $script:authType::Wpa2
-    $configuration.Band = $script:bandType::TwoPointFourGigahertz
+    $band = $script:bandType::TwoPointFourGigahertz
+    if ($null -ne $request.PSObject.Properties['band']) {
+        switch -CaseSensitive ($request.band) {
+            'auto' { $band = $script:bandType::Auto }
+            '2.4' { }
+            '5' { $band = $script:bandType::FiveGigahertz }
+            default { $reply.code = 'invalid_band'; return }
+        }
+    }
+    if ($band -ne $script:bandType::Auto -and -not $configuration.IsBandSupported($band)) {
+        $reply.code = 'band_unsupported'
+        return
+    }
+    $configuration.Band = $band
     $current = $manager.GetCurrentAccessPointConfiguration()
     if ($null -eq $current -or $current.Ssid -ceq $configuration.Ssid) {
         $reply.code = 'session_identity_unconfirmed'
         return
     }
-    if (-not (Test-SameCandidate (Get-Candidate $index) $candidate)) {
+    if (-not (Test-SameCandidate (Get-Candidate $index $nicType) $candidate)) {
         $reply.code = 'profile_changed'
         return
     }
@@ -320,7 +347,7 @@ function Invoke-Request($request, $reply) {
     $reply.operation_status = Get-OperationStatus ($manager.StartTetheringAsync($configuration))
     if ($reply.operation_status -eq 0) {
         $script:owner = @{ manager = $manager; ssid = $request.ssid; passphrase = $request.passphrase
-            guid = $candidate.guid; index = $candidate.index }
+            guid = $candidate.guid; index = $candidate.index; nicType = $nicType }
         $script:startUncertain = $false
     }
 

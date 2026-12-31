@@ -40,7 +40,10 @@ sealed class HotspotForm : Form
     readonly PictureBox qr = new PictureBox {
         Dock = DockStyle.Top, Height = 216, SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = "手机连接二维码"
     };
-    readonly CheckBox showPassword = new CheckBox { Text = "显示临时密码", AutoSize = true };
+    static readonly string[] UpstreamIds = { "PPPoE-1", "Wi-Fi", "Ethernet" };
+    string SelectedUpstream => upstream.SelectedItem.ToString();
+    bool ReviewedUpstream => result.Upstream == UpstreamIds[settings.UpstreamIndex];
+    readonly CheckBox showPassword = new CheckBox { Text = "显示热点密码", AutoSize = true };
     readonly Button prepare = DesktopStyle.Button("运行预检");
     readonly Button start = DesktopStyle.Button("启动热点", true);
     readonly Button stop = DesktopStyle.Button("停止热点");
@@ -51,6 +54,7 @@ sealed class HotspotForm : Form
     readonly ComboBox closeBehavior = new ComboBox {
         DropDownStyle = ComboBoxStyle.DropDownList, Width = 165, AccessibleName = "点击关闭按钮时"
     };
+    readonly ComboBox upstream = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "共享的上网连接" };
     readonly NotifyIcon tray = new NotifyIcon();
     readonly ContextMenuStrip trayMenu = new ContextMenuStrip();
     DesktopCard joinCard;
@@ -115,7 +119,7 @@ sealed class HotspotForm : Form
 
         prepare.Click += async (_, __) => await Execute("prepare");
         start.Click += async (_, __) => {
-            if (MessageBox.Show(this, "使用当前 PPPoE 连接启动临时热点？Windows 可能会暂时调整网络共享。",
+            if (MessageBox.Show(this, "使用当前 " + SelectedUpstream + " 连接启动热点？Windows 可能会暂时调整网络共享。",
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2) == DialogResult.Yes)
                 await Execute("start");
@@ -172,7 +176,16 @@ sealed class HotspotForm : Form
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Margin = new Padding(0)
         };
         var control = new DesktopCard();
-        control.AddRow(DesktopStyle.Text("宽带拨号 · PPPoE", 10, true));
+        control.AddRow(DesktopStyle.Text("共享的上网连接", 10, true));
+        upstream.Items.AddRange(new object[] { "宽带拨号 · PPPoE", "Wi-Fi", "有线以太网" });
+        upstream.SelectedIndex = settings.UpstreamIndex;
+        upstream.SelectedIndexChanged += (_, __) => {
+            settings.UpstreamIndex = upstream.SelectedIndex;
+            SaveSettings();
+            lastIssue = null;
+            Render();
+        };
+        control.AddRow(upstream);
         control.AddRow(state);
         context.ForeColor = DesktopStyle.Muted;
         control.AddRow(context);
@@ -256,6 +269,32 @@ sealed class HotspotForm : Form
 
     void CreateSettings() {
         preferences.AddSection(DesktopStyle.Text("设置", 24, true));
+        var hotspot = new DesktopCard();
+        hotspot.AddRow(DesktopStyle.Text("热点频段和密码", 13, true));
+        var bands = new[] { "auto", "2.4", "5" };
+        var band = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "热点频段" };
+        band.Items.AddRange(new object[] { "自动", "2.4 GHz", "5 GHz" });
+        band.SelectedIndex = Array.IndexOf(bands, settings.Band);
+        hotspot.AddRow(band);
+        hotspot.AddRow(DesktopStyle.Text("热点密码（留空时，每次启动随机生成）"));
+        var password = new TextBox { UseSystemPasswordChar = true, Width = 240, AccessibleName = "热点密码", Text = settings.Password };
+        hotspot.AddRow(password);
+        var apply = DesktopStyle.Button("保存热点设置");
+        hotspot.AddRow(apply);
+        var feedback = DesktopStyle.Text();
+        hotspot.AddRow(feedback);
+        apply.Click += (_, __) => {
+            if (password.Text.Length != 0 && !System.Text.RegularExpressions.Regex.IsMatch(
+                password.Text, @"\A[!-~][ -~]{6,61}[!-~]\z")) {
+                feedback.Text = "密码需为 8–63 个可打印 ASCII 字符，首尾不能是空格。";
+                return;
+            }
+            settings.Band = bands[band.SelectedIndex];
+            settings.Password = password.Text;
+            feedback.Text = settings.Save() ? "已保存，下次启动热点时生效。" : "未能保存到此账户，本次运行仍可使用。";
+        };
+        preferences.AddSection(hotspot);
+
         var startup = new DesktopCard();
         startup.AddRow(DesktopStyle.Text("启动和刷新", 13, true));
         var keepPrepare = new CheckBox { Text = "打开窗口时自动运行预检", AutoSize = true, Checked = settings.PrepareOnLaunch };
@@ -280,7 +319,7 @@ sealed class HotspotForm : Form
         rules.AddRow(DesktopStyle.Text("提权方式    启动时确认 Windows UAC"));
         rules.AddRow(DesktopStyle.Text("预检有效期    3 分钟"));
         rules.AddRow(DesktopStyle.Text("热点会话    启动 10 分钟后尝试自动清理"));
-        rules.AddRow(DesktopStyle.Text("启动保护    复核 PPPoE 默认路由、无线网卡和 ICS 状态"));
+        rules.AddRow(DesktopStyle.Text("启动保护    复核所选上游的默认路由、无线网卡和 ICS 状态"));
         preferences.AddSection(rules);
 
         keepPrepare.CheckedChanged += (_, __) => {
@@ -373,7 +412,11 @@ sealed class HotspotForm : Form
                 }
             }
             string oldPhase = result.Phase;
-            result = await worker.Send(command);
+            string request = command;
+            if (command == "prepare" && settings.UpstreamIndex == 1) request = "prepare-wifi";
+            if (command == "prepare" && settings.UpstreamIndex == 2) request = "prepare-ethernet";
+            if (command == "start") request = new StartSettings { Band = settings.Band, Password = settings.Password }.Command();
+            result = await worker.Send(request);
             if (command != "snapshot" || result.Error != null) lastIssue = result.Error;
             if (command != "snapshot" || result.Phase != oldPhase)
                 AddEvent(OperationName(command) + " · " + PhaseName(result.Phase) +
@@ -463,14 +506,15 @@ sealed class HotspotForm : Form
         state.Text = connectionLost ? "连接已中断" : PhaseName(result.Phase);
         state.ForeColor = Running ? DesktopStyle.Blue : DesktopStyle.Ink;
         context.Text = busy ? "正在读取或更新 Windows 热点状态…" :
-            result.Phase == "planned" ? "已确认 PPPoE 上游、无线网卡和共享基线。" :
-            Running ? "手机扫码加入后，可通过 PPPoE 验证出网。" :
+            result.Phase == "planned" && ReviewedUpstream ? "已确认 " + SelectedUpstream + " 上游、无线网卡和共享基线。" :
+            Running ? "手机扫码加入后，可验证上网。" :
             Active || connectionLost ? "请复核 Windows 移动热点中的会话状态。" :
             "运行预检以检查当前默认路由和 Internet 连接共享。";
-        issue.Text = lastIssue ?? (administrator ? "" : "当前为只读模式，启动热点需要管理员权限。");
+        issue.Text = lastIssue != null && lastIssue.Contains("band_unsupported") ? "无线网卡不支持所选热点频段。请在设置中选择自动或其他频段。" : lastIssue ?? (administrator ? "" : "当前为只读模式，启动热点需要管理员权限。");
         issue.Visible = issue.Text.Length != 0;
         prepare.Enabled = !busy && !Active && !connectionLost;
-        start.Enabled = !busy && administrator && result.Phase == "planned";
+        upstream.Enabled = prepare.Enabled;
+        start.Enabled = !busy && administrator && ReviewedUpstream && result.Phase == "planned";
         stop.Enabled = !busy && Running;
         status.Enabled = !busy && Active;
         refresh.Enabled = Active && !exitRequested;
@@ -481,8 +525,8 @@ sealed class HotspotForm : Form
     void RenderTelemetry() {
         var rate = Running ? result.Speed : null;
         speed.Text = rate == null
-            ? (Running ? "PPPoE 上下行速率  暂无数据" : "PPPoE 上下行速率  热点启动后显示")
-            : "PPPoE 总速率  上传 " + FormatSpeed(rate.Upload) + "  下载 " + FormatSpeed(rate.Download);
+            ? (Running ? "上游上下行速率  暂无数据" : "上游上下行速率  热点启动后显示")
+            : "上游总速率  上传 " + FormatSpeed(rate.Upload) + "  下载 " + FormatSpeed(rate.Download);
 
         var clients = Running ? result.Clients : null;
         deviceCount.Text = clients == null
@@ -518,7 +562,7 @@ sealed class HotspotForm : Form
         if (!Running && revealed) showPassword.Checked = false;
         showPassword.Visible = Running && !string.IsNullOrEmpty(result.Password);
         joinDetails.Text = Running
-            ? "网络名称  " + result.Ssid + (revealed ? "\n临时密码  " + result.Password : "") +
+            ? "网络名称  " + result.Ssid + (revealed ? "\n热点密码  " + result.Password : "") +
                 "\n测试时关闭手机蜂窝数据。"
             : result.Phase == "unknown_outcome" && result.Ssid != null
                 ? "待确认的热点  " + result.Ssid

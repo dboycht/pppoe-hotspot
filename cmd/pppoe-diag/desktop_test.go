@@ -158,3 +158,60 @@ func TestTrafficSamplerHandlesMissingAndResetCounters(t *testing.T) {
 		t.Fatalf("unchanged counters should represent zero traffic: %+v", speed)
 	}
 }
+func TestWifiUpstreamRequiresMatchingDefaultRoute(t *testing.T) {
+	in := eligibleInventory()
+	in.RAS = nil
+	if _, err := selectUpstream(in, wifiChoice); err == nil {
+		t.Fatal("accepted a default route on another interface")
+	}
+	in.Routes[0].Index = in.WiFi[0].Index
+	target, err := selectUpstream(in, wifiChoice)
+	if err != nil || target.index != in.WiFi[0].Index {
+		t.Fatal("Wi-Fi upstream without RAS was rejected", err)
+	}
+	if _, err := selectUpstream(in, pppoeChoice); err == nil {
+		t.Fatal("Wi-Fi baseline accepted for PPPoE")
+	}
+}
+
+func TestDesktopWifiSettingsReachHelper(t *testing.T) {
+	adapter := simulatedExperiment()
+	original := adapter.request
+	starts := 0
+	adapter.request = func(ctx context.Context, req helperRequest) (helperReply, error) {
+		if req.Action == "start" {
+			starts++
+			if req.Band != "5" || req.Key != "test;key" || req.Upstream != wifiChoice {
+				t.Fatal("settings lost in start request")
+			}
+		}
+		return original(ctx, req)
+	}
+	commands := `prepare-wifi
+start {"band":"5","password":"short"}
+start {"band":"invalid","password":""}
+start {"band":"5","password":"test;key"}
+stop
+quit
+`
+	var output bytes.Buffer
+	if runDesktop(context.Background(), strings.NewReader(commands), &output, adapter, true) != 0 || starts != 1 {
+		t.Fatal("invalid Wi-Fi session sequence")
+	}
+}
+func TestEthernetSelectsUniqueBestRouteForHelperVerification(t *testing.T) {
+	in := eligibleInventory()
+	in.RAS = nil
+	target, err := selectUpstream(in, ethernetChoice)
+	if err != nil || target.index != in.Routes[0].Index {
+		t.Fatal("missing upstream", err)
+	}
+	in.Routes = append(in.Routes, route{5678, 4, in.Routes[0].Metric})
+	if _, err := selectUpstream(in, ethernetChoice); err == nil {
+		t.Fatal("accepted tied routes")
+	}
+	replies := desktopReplies(t, "prepare-ethernet\nstart\nquit\n", true)
+	if len(replies) != 4 || replies[2].Phase != control.Running || replies[2].Upstream != ethernetChoice {
+		t.Fatal("ethernet choice lost in desktop session")
+	}
+}

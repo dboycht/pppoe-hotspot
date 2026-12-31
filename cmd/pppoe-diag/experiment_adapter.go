@@ -15,18 +15,43 @@ import (
 
 const pppoeChoice control.Candidate = "PPPoE-1"
 
+const wifiChoice control.Candidate = "Wi-Fi"
+const ethernetChoice control.Candidate = "Ethernet"
+
 type targetEvidence struct {
 	index    uint32
 	revision string
 }
 
 func selectTarget(in inventory) (targetEvidence, error) {
-	if in.RASStatus != diagnostic.OK || len(in.RAS) != 1 {
-		return targetEvidence{}, errors.New("Exactly one stable, connected RAS PPPoE session is required.")
-	}
-	index, _ := matchInterface(in.RAS[0].Address, in)
-	if index == 0 || in.RAS[0].Error != 0 {
-		return targetEvidence{}, errors.New("The PPPoE session could not be uniquely mapped to an IPv4 interface.")
+	return selectUpstream(in, pppoeChoice)
+}
+
+func selectUpstream(in inventory, candidate control.Candidate) (targetEvidence, error) {
+	var index uint32
+	var identity string
+	switch candidate {
+	case pppoeChoice:
+		if in.RASStatus != diagnostic.OK || len(in.RAS) != 1 {
+			return targetEvidence{}, errors.New("Exactly one stable, connected RAS PPPoE session is required.")
+		}
+		index, _ = matchInterface(in.RAS[0].Address, in)
+		if index == 0 || in.RAS[0].Error != 0 {
+			return targetEvidence{}, errors.New("The PPPoE session could not be uniquely mapped to an IPv4 interface.")
+		}
+		identity = in.RAS[0].Address.String()
+	case wifiChoice:
+		for _, adapter := range in.WiFi {
+			if adapter.Physical {
+				index = adapter.Index
+			}
+		}
+		identity = string(wifiChoice)
+	case ethernetChoice:
+		// The WinRT helper verifies the winning route belongs to an Ethernet interface.
+		identity = string(ethernetChoice)
+	default:
+		return targetEvidence{}, errors.New("Unknown upstream type.")
 	}
 	if in.Wireless != diagnostic.OK {
 		return targetEvidence{}, errors.New("The Wi-Fi interface inventory was unavailable.")
@@ -48,7 +73,7 @@ func selectTarget(in inventory) (targetEvidence, error) {
 	}
 	var lowest *uint64
 	holders := make(map[uint32]bool)
-	hasPPPoEIPv4 := false
+	hasTargetIPv4 := false
 	for _, entry := range in.Routes {
 		if entry.Metric == nil || (entry.Family != 4 && entry.Family != 6) {
 			return targetEvidence{}, errors.New("A default route has unknown cost.")
@@ -57,7 +82,7 @@ func selectTarget(in inventory) (targetEvidence, error) {
 			continue
 		}
 		if entry.Index == index {
-			hasPPPoEIPv4 = true
+			hasTargetIPv4 = true
 		}
 		if lowest == nil || *entry.Metric < *lowest {
 			lowest = entry.Metric
@@ -66,21 +91,29 @@ func selectTarget(in inventory) (targetEvidence, error) {
 			holders[entry.Index] = true
 		}
 	}
-	if !hasPPPoEIPv4 {
-		return targetEvidence{}, errors.New("The PPPoE interface has no observed IPv4 default route.")
+	if candidate == ethernetChoice && len(holders) == 1 {
+		for holder := range holders {
+			index = holder
+		}
+		hasTargetIPv4 = index != 0
+	}
+	if !hasTargetIPv4 || index == 0 {
+		return targetEvidence{}, errors.New("The selected interface has no observed IPv4 default route.")
 	}
 	if len(holders) != 1 || !holders[index] {
-		return targetEvidence{}, errors.New("The PPPoE interface does not carry the uniquely lowest-cost IPv4 default route.")
+		return targetEvidence{}, errors.New("The selected interface does not carry the uniquely lowest-cost IPv4 default route.")
 	}
-	identity := sha256.Sum256([]byte(fmt.Sprintf("%d/%s", index, in.RAS[0].Address)))
-	return targetEvidence{index, hex.EncodeToString(identity[:])}, nil
+	digest := sha256.Sum256([]byte(fmt.Sprintf("%d/%s", index, identity)))
+	return targetEvidence{index, hex.EncodeToString(digest[:])}, nil
 }
 
 type helperRequest struct {
-	Action string `json:"action"`
-	Index  uint32 `json:"interface_index,omitempty"`
-	SSID   string `json:"ssid,omitempty"`
-	Key    string `json:"passphrase,omitempty"`
+	Action   string            `json:"action"`
+	Upstream control.Candidate `json:"upstream,omitempty"`
+	Band     string            `json:"band,omitempty"`
+	Index    uint32            `json:"interface_index,omitempty"`
+	SSID     string            `json:"ssid,omitempty"`
+	Key      string            `json:"passphrase,omitempty"`
 }
 
 type helperReply struct {
@@ -124,7 +157,9 @@ func (r helperReply) failure() error {
 }
 
 type experimentAdapter struct {
-	discover func(context.Context) (targetEvidence, error)
+	band     string
+	password string
+	discover func(context.Context, control.Candidate) (targetEvidence, error)
 	request  func(context.Context, helperRequest) (helperReply, error)
 	close    func()
 	active   string
@@ -143,14 +178,14 @@ func (a *experimentAdapter) Preflight(ctx context.Context, candidate control.Can
 }
 
 func (a *experimentAdapter) inspectTarget(ctx context.Context, candidate control.Candidate) (targetEvidence, error) {
-	if candidate != pppoeChoice {
-		return targetEvidence{}, errors.New("Select PPPoE-1 explicitly.")
+	if candidate != pppoeChoice && candidate != wifiChoice && candidate != ethernetChoice {
+		return targetEvidence{}, errors.New("Select an upstream explicitly.")
 	}
-	evidence, err := a.discover(ctx)
+	evidence, err := a.discover(ctx, candidate)
 	if err != nil {
 		return targetEvidence{}, err
 	}
-	r, err := a.request(ctx, helperRequest{Action: "inspect", Index: evidence.index})
+	r, err := a.request(ctx, helperRequest{Action: "inspect", Upstream: candidate, Index: evidence.index})
 	if err != nil {
 		return targetEvidence{}, err
 	}
@@ -171,7 +206,7 @@ func (a *experimentAdapter) Start(ctx context.Context, candidate control.Candida
 		return control.Observation{Presence: control.Absent}, err
 	}
 	if evidence.revision != expectedRevision {
-		return control.Observation{Presence: control.Absent}, errors.New("PPPoE session or interface changed since review.")
+		return control.Observation{Presence: control.Absent}, errors.New("Upstream session or interface changed since review.")
 	}
 
 	var secret [14]byte
@@ -181,7 +216,13 @@ func (a *experimentAdapter) Start(ctx context.Context, candidate control.Candida
 	a.active = operation
 	a.ssid = "PPPoE-" + hex.EncodeToString(secret[:4])
 	a.key = hex.EncodeToString(secret[4:])
-	r, err := a.request(ctx, helperRequest{Action: "start", Index: evidence.index, SSID: a.ssid, Key: a.key})
+	if candidate != pppoeChoice {
+		a.ssid = "Hotspot-" + hex.EncodeToString(secret[:4])
+	}
+	if a.password != "" {
+		a.key = a.password
+	}
+	r, err := a.request(ctx, helperRequest{Action: "start", Upstream: candidate, Band: a.band, Index: evidence.index, SSID: a.ssid, Key: a.key})
 	if err != nil {
 		return control.Observation{Presence: control.Unknown}, err
 	}

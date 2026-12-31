@@ -17,6 +17,7 @@ import (
 	"unsafe"
 
 	"github.com/dboycht/pppoe-hotspot/experiments"
+	"github.com/dboycht/pppoe-hotspot/internal/control"
 )
 
 func experimentBackend() (*experimentAdapter, error) {
@@ -90,7 +91,7 @@ func experimentBackend() (*experimentAdapter, error) {
 	}()
 
 	return &experimentAdapter{
-		discover: func(ctx context.Context) (targetEvidence, error) {
+		discover: func(ctx context.Context, candidate control.Candidate) (targetEvidence, error) {
 			type result struct {
 				targetEvidence
 				err error
@@ -102,7 +103,7 @@ func experimentBackend() (*experimentAdapter, error) {
 					finished <- result{err: err}
 					return
 				}
-				target, err := selectTarget(in)
+				target, err := selectUpstream(in, candidate)
 				if err == nil {
 					err = verifyIPv4Routes(system, target.index)
 				}
@@ -168,7 +169,7 @@ func verifyIPv4Routes(system string, index uint32) error {
 		address := binary.LittleEndian.Uint32(destination[:])
 		result, _, _ := get.Call(uintptr(address), 0, uintptr(unsafe.Pointer(&row[0])))
 		if result != 0 || row[4] != index {
-			return errors.New("A local destination route lookup did not select the PPPoE interface.")
+			return errors.New("A local destination route lookup did not select the reviewed upstream interface.")
 		}
 	}
 	return nil

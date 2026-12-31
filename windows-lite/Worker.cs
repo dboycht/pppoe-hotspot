@@ -12,6 +12,7 @@ using System.Windows.Forms;
 [DataContract]
 sealed class WorkerReply
 {
+    [DataMember(Name = "upstream")] public string Upstream { get; set; }
     [DataMember(Name = "phase")] public string Phase { get; set; }
     [DataMember(Name = "error")] public string Error { get; set; }
     [DataMember(Name = "ssid")] public string Ssid { get; set; }
@@ -35,6 +36,20 @@ sealed class HotspotSpeed
 {
     [DataMember(Name = "upload")] public double Upload { get; set; }
     [DataMember(Name = "download")] public double Download { get; set; }
+}
+
+[DataContract]
+sealed class StartSettings
+{
+    [DataMember(Name = "band")] public string Band { get; set; }
+    [DataMember(Name = "password")] public string Password { get; set; }
+
+    public string Command() {
+        using (var bytes = new MemoryStream()) {
+            new DataContractJsonSerializer(typeof(StartSettings)).WriteObject(bytes, this);
+            return "start " + Encoding.UTF8.GetString(bytes.ToArray());
+        }
+    }
 }
 
 sealed class Worker : IDisposable
