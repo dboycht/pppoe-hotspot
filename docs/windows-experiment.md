@@ -8,7 +8,7 @@
 .\pppoe-experiment-windows-amd64.exe --live
 ```
 
-默认只读，`--simulate` 在内存中运行同一控制流程。`--live` 要求交互控制台，且仅在通过预检后接受输入 `START PPPoE-1`。即使已经确认，程序也会重查 RAS、路由、WinRT 上游和共享状态。预览过期或状态变化时，重新运行并检查当前情况。
+默认只读，`--simulate` 在内存中运行同一控制流程。`--live` 要求交互控制台，且仅在通过预检后接受输入 `y`（大小写均可）确认。即使已经确认，程序也会重查 RAS、路由、WinRT 上游和共享状态。预览过期或状态变化时，重新运行并检查当前情况。
 
 ## 预检与已知边界
 
@@ -19,7 +19,7 @@
 
 ## 恢复和实机验收
 
-1. 若启动状态和当前配置都能确认同一个会话，控制台显示 SSID 与临时密码。用关掉蜂窝数据的手机加入，依次检查 DHCP 地址、网关、DNS、HTTPS，并在主机核对经 PPPoE 的出口。
+1. 若启动状态和当前配置都能确认同一个会话，控制台显示 SSID、临时密码与 Wi-Fi 连接二维码（手机相机扫码即可加入，也可手动输入）。用关掉蜂窝数据的手机加入，依次检查 DHCP 地址、网关、DNS、HTTPS，并在主机核对经 PPPoE 的出口。
 2. 保持控制台打开。`status` 只读复核，`stop` 请求停止实验创建的会话，`quit` 和 Ctrl+C 尝试清理再退出。会话在十分钟到达后触发同一清理流程。
 3. 只有同一适配器进程确认成功启动、当前热点为 On 且当前配置与本次随机 SSID 和密码匹配时，才调用停止。在当前配置读取器只暴露持久配置或结果超时时，保留未知状态。先用 `status` 复核。仍未决时，在 Windows 设置核对该实验 SSID 后仅结束确认属于本次实验的热点。 [当前配置读取接口](https://learn.microsoft.com/en-us/uwp/api/windows.networking.networkoperators.networkoperatortetheringmanager.getcurrentaccesspointconfiguration?view=winrt-26100)
 4. 比较前后接口、地址、路由、共享，以及既有 VPN 和虚拟网络功能。观察完整链路之前，程序的 WinRT 开启状态只能视为热点启动证据。

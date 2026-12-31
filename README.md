@@ -28,7 +28,7 @@
 
 ## 构建与本地验证
 
-使用 Go 1.26 或更新版本，无第三方模块依赖。以下命令适用于 macOS 或 Linux shell。
+使用 Go 1.26 或更新版本；第三方模块仅 `github.com/skip2/go-qrcode`（MIT，控制台 Wi-Fi 二维码）。以下命令适用于 macOS 或 Linux shell。
 
 ```sh
 go test ./...
@@ -47,4 +47,4 @@ Mac 端可构建并跑离线验证。Windows 端按[实机实验与技术路线]
 
 ## Windows 热点候选实验
 
-`pppoe-experiment` 提供只读预检、离线模拟和交互式 WinRT 会话控制。实机启动需要选择和确认，停止前复核实例归属。见 [运行、恢复与实机验收](docs/windows-experiment.md)。
+`pppoe-experiment` 提供只读预检、离线模拟和交互式 WinRT 会话控制。预检通过后输入 `y` 确认启动，成功后控制台显示 SSID、临时密码与 Wi-Fi 连接二维码。实机启动需要选择和确认，停止前复核实例归属。见 [运行、恢复与实机验收](docs/windows-experiment.md)。

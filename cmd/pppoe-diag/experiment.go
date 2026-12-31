@@ -76,14 +76,14 @@ func runExperiment(ctx context.Context, args []string, input io.Reader, output, 
 	}
 
 	lines := readExperimentLines(ctx, input)
-	fmt.Fprintln(output, "Type START PPPoE-1 to select this upstream and authorize the session. Enter cancels.")
+	fmt.Fprintln(output, "Type y to select this upstream and authorize the session. Enter cancels.")
 	var answer string
 	select {
 	case answer = <-lines:
 	case <-ctx.Done():
 		return 0
 	}
-	if strings.TrimSpace(answer) != "START PPPoE-1" {
+	if !strings.EqualFold(strings.TrimSpace(answer), "y") {
 		fmt.Fprintln(output, "Experiment canceled.")
 		return 0
 	}
@@ -98,6 +98,7 @@ func runExperiment(ctx context.Context, args []string, input io.Reader, output, 
 	} else {
 		fmt.Fprintln(output, "WinRT confirmed hotspot On. Client connectivity is awaiting verification.")
 		fmt.Fprintf(output, "SSID: %s\nSession passphrase: %s\n", adapter.ssid, adapter.key)
+		printJoinQRCode(output, adapter.ssid, adapter.key)
 	}
 	timer := time.NewTimer(10 * time.Minute)
 	defer timer.Stop()

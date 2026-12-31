@@ -64,7 +64,7 @@ func TestExperimentEntrypointConfirmationAndStop(t *testing.T) {
 	}
 	for _, tc := range []struct{ input, want string }{
 		{"NO\n", "Experiment canceled."},
-		{"START PPPoE-1\nstatus\nstop\n", "Controller state: idle"},
+		{"y\nstatus\nstop\n", "Controller state: idle"},
 	} {
 		var output, stderr bytes.Buffer
 		code := runExperiment(context.Background(), []string{"--simulate"}, strings.NewReader(tc.input), &output, &stderr, noWindows)
@@ -81,7 +81,7 @@ func TestExperimentPreservesRealCapabilityError(t *testing.T) {
 		return helperReply{Code: "capability_disabled", Capability: &capability}, nil
 	}
 	var out, stderr bytes.Buffer
-	code := runExperiment(context.Background(), nil, strings.NewReader("START PPPoE-1\n"), &out, &stderr,
+	code := runExperiment(context.Background(), nil, strings.NewReader("y\n"), &out, &stderr,
 		func() (*experimentAdapter, error) { return backend, nil })
 	if code != 1 || !strings.Contains(stderr.String(), "capability 7") || strings.Contains(out.String(), "authorize") {
 		t.Fatalf("code=%d, out=%q, stderr=%q", code, &out, &stderr)
