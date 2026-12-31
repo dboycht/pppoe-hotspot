@@ -16,7 +16,10 @@ var defaultMode = "cli"
 
 func main() {
 	args := os.Args[1:]
-	if defaultMode == "experiment" {
+	if defaultMode == "desktop-worker" {
+		os.Exit(desktopMain(args))
+	}
+	if defaultMode == "experiment" || defaultMode == "packaged-experiment" {
 		os.Exit(experimentMain(args))
 	}
 	if len(args) > 0 && args[0] == "--experiment" {

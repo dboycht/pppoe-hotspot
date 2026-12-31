@@ -1,0 +1,76 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+[DataContract]
+sealed class WorkerReply
+{
+    [DataMember(Name = "phase")] public string Phase { get; set; }
+    [DataMember(Name = "error")] public string Error { get; set; }
+    [DataMember(Name = "ssid")] public string Ssid { get; set; }
+    [DataMember(Name = "password")] public string Password { get; set; }
+    [DataMember(Name = "qr")] public string Qr { get; set; }
+}
+
+sealed class Worker : IDisposable
+{
+    readonly Process process;
+    readonly DataContractJsonSerializer serializer = new DataContractJsonSerializer(typeof(WorkerReply));
+
+    public Worker()
+    {
+        string path = Path.Combine(Application.StartupPath, "pppoe-hotspot-worker.exe");
+        using (var executable = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var hash = SHA256.Create())
+        using (var stamp = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("Worker.Sha256"))) {
+            string actual = BitConverter.ToString(hash.ComputeHash(executable)).Replace("-", "");
+            if (!string.Equals(actual, stamp.ReadToEnd().Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new IOException("热点控制组件与此程序版本不匹配。请使用同一次构建中的两个文件。");
+            process = Process.Start(new ProcessStartInfo(path) {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = Application.StartupPath,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                StandardOutputEncoding = Encoding.UTF8
+            });
+        }
+        if (process == null) throw new IOException("无法启动热点控制组件。");
+    }
+
+    public async Task<WorkerReply> Read()
+    {
+        string line = await process.StandardOutput.ReadLineAsync();
+        if (line == null) throw new EndOfStreamException("热点控制组件已退出。");
+        using (var packet = new MemoryStream(Encoding.UTF8.GetBytes(line))) {
+            var reply = (WorkerReply)serializer.ReadObject(packet);
+            if (reply == null || string.IsNullOrEmpty(reply.Phase))
+                throw new IOException("热点控制组件返回了无效状态。");
+            return reply;
+        }
+    }
+
+    public async Task<WorkerReply> Send(string command)
+    {
+        await process.StandardInput.WriteLineAsync(command);
+        await process.StandardInput.FlushAsync();
+        return await Read();
+    }
+
+    public void Dispose()
+    {
+        try {
+            process.StandardInput.Close();
+        } catch (IOException) {
+        } finally {
+            process.Dispose();
+        }
+    }
+}

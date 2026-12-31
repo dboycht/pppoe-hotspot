@@ -7,11 +7,16 @@ import (
 	"unsafe"
 )
 
+func desktopAdministrator() bool {
+	result, _, _ := syscall.NewLazyDLL("shell32.dll").NewProc("IsUserAnAdmin").Call()
+	return result != 0
+}
+
 var (
-	kernel32Console       = syscall.NewLazyDLL("kernel32.dll")
-	procGetStdHandle      = kernel32Console.NewProc("GetStdHandle")
-	procGetConsoleMode    = kernel32Console.NewProc("GetConsoleMode")
-	procSetConsoleMode    = kernel32Console.NewProc("SetConsoleMode")
+	kernel32Console    = syscall.NewLazyDLL("kernel32.dll")
+	procGetStdHandle   = kernel32Console.NewProc("GetStdHandle")
+	procGetConsoleMode = kernel32Console.NewProc("GetConsoleMode")
+	procSetConsoleMode = kernel32Console.NewProc("SetConsoleMode")
 )
 
 // enableANSIColor turns on virtual terminal processing for the current console

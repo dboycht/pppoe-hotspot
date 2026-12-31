@@ -15,6 +15,14 @@ import (
 	"github.com/dboycht/pppoe-hotspot/internal/control"
 )
 
+const experimentDuration = 10 * time.Minute
+
+func newExperimentController(adapter *experimentAdapter) *control.Controller {
+	return control.New(adapter, control.Options{
+		PlanTTL: 3 * time.Minute, ProbeTimeout: 50 * time.Second, ActionTimeout: 65 * time.Second,
+	})
+}
+
 func experimentMain(args []string) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
@@ -26,9 +34,10 @@ func runExperiment(ctx context.Context, args []string, input io.Reader, output, 
 	flags.SetOutput(stderr)
 	live := flags.Bool("live", false, "allow a user-confirmed experiment in an interactive Windows console")
 	simulate := flags.Bool("simulate", false, "use an isolated simulator without Windows network calls")
+	checkHost := flags.Bool("host-check", false, "query WinRT capability on the current preferred profile without starting")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return 0
-	} else if err != nil || flags.NArg() != 0 {
+	} else if err != nil || flags.NArg() != 0 || (*checkHost && *live) {
 		return 2
 	}
 	var adapter *experimentAdapter
@@ -56,9 +65,26 @@ func runExperiment(ctx context.Context, args []string, input io.Reader, output, 
 		}
 	}
 	defer adapter.close()
-	controller := control.New(adapter, control.Options{
-		PlanTTL: 3 * time.Minute, ProbeTimeout: 50 * time.Second, ActionTimeout: 65 * time.Second,
-	})
+	if *checkHost {
+		if adapter.packaged {
+			fmt.Fprintln(output, "Mode: MSIX in-process Windows PowerShell host")
+		} else if !*simulate {
+			fmt.Fprintln(output, "Mode: system Windows PowerShell")
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		reply, err := adapter.request(probeCtx, helperRequest{Action: "host_check"})
+		if err == nil && (!reply.OK || reply.Code != "ready" || reply.Capability == nil || *reply.Capability != 0) {
+			err = reply.failure()
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintln(output, "WinRT capability 0 (Enabled) for the current preferred profile. Hotspot startup remains untested.")
+		return 0
+	}
+	controller := newExperimentController(adapter)
 	fmt.Fprintln(output, "Inspecting the WinRT session route for PPPoE-1.")
 	plan, err := controller.Prepare(ctx, pppoeChoice)
 	if err != nil {
@@ -100,7 +126,7 @@ func runExperiment(ctx context.Context, args []string, input io.Reader, output, 
 		fmt.Fprintf(output, "SSID: %s\nSession passphrase: %s\n", adapter.ssid, adapter.key)
 		printJoinQRCode(output, adapter.ssid, adapter.key)
 	}
-	timer := time.NewTimer(10 * time.Minute)
+	timer := time.NewTimer(experimentDuration)
 	defer timer.Stop()
 	for controller.Status().Phase != control.Idle {
 		fmt.Fprintln(output, "Commands: status, stop, quit. Session cleanup is attempted after ten minutes.")
@@ -180,6 +206,9 @@ func simulatedExperiment() *experimentAdapter {
 		close:    func() {},
 		request: func(_ context.Context, req helperRequest) (helperReply, error) {
 			switch req.Action {
+			case "host_check":
+				enabled := 0
+				return helperReply{OK: true, Code: "ready", Capability: &enabled}, nil
 			case "inspect":
 				return helperReply{OK: !running, Code: "ready", State: &off, Revision: "simulation"}, nil
 			case "start":
