@@ -1,0 +1,40 @@
+name: Windows test package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Test and cross-build Windows x64
+        shell: bash
+        run: |
+          go test -count=1 ./...
+          package=microsoft.netframework.referenceassemblies.net48.1.0.3.nupkg
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net48/1.0.3/$package" \
+            --output "$RUNNER_TEMP/$package"
+          printf '%s  %s\n' 8a7e348538e7eb91351696911689f49e3d4f63f8bab517432bbe159b8b1104a2 "$RUNNER_TEMP/$package" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/$package" -d "$RUNNER_TEMP/net48"
+          dotnet_path=$(readlink -f "$(command -v dotnet)")
+          csc="$(dirname "$dotnet_path")/sdk/$(dotnet --version)/Roslyn/bincore/csc.dll"
+          bash windows-lite/build.sh "$dotnet_path" "$csc" "$RUNNER_TEMP/net48/build/.NETFramework/v4.8"
+      - name: Upload Windows ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: pppoe-hotspot-windows-x64
+          path: out/pppoe-hotspot-windows-x64/
+          if-no-files-found: error
+          retention-days: 14
