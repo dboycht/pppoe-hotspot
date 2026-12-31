@@ -19,7 +19,7 @@ func main() {
 	if defaultMode == "desktop-worker" {
 		os.Exit(desktopMain(args))
 	}
-	if defaultMode == "experiment" || defaultMode == "packaged-experiment" {
+	if defaultMode == "experiment" {
 		os.Exit(experimentMain(args))
 	}
 	if len(args) > 0 && args[0] == "--experiment" {
