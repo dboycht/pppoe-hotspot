@@ -51,8 +51,7 @@ sealed class HotspotForm : Form
     readonly Button collect = DesktopStyle.Button("采集诊断", true);
     readonly Button copyJson = DesktopStyle.Button("复制诊断 JSON");
     readonly Timer refresh = new Timer();
-    readonly Timer resizeTimer = new Timer { Interval = 100 };
-    bool interactiveResize;
+    bool interactiveResize, resizeSuspended;
     readonly ComboBox closeBehavior = new ComboBox {
         DropDownStyle = ComboBoxStyle.DropDownList, Width = 165, AccessibleName = "点击关闭按钮时"
     };
@@ -70,7 +69,6 @@ sealed class HotspotForm : Form
     {
         this.administrator = administrator;
         DoubleBuffered = true;
-        resizeTimer.Tick += (_, __) => FlushResize();
         Text = "PPPoE 热点";
         appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         if (appIcon != null) Icon = appIcon;
@@ -147,8 +145,8 @@ sealed class HotspotForm : Form
         Render();
     }
 
-    // Hold the page layout until the pointer pauses or the drag ends, so each
-    // drag event only resizes the frame instead of reflowing the cards.
+    // Hold the page layout for the whole drag so each drag event only resizes
+    // the frame, then apply the final size once when the drag ends.
     // Programmatic resizing and maximization stay synchronous.
     protected override void OnResizeBegin(EventArgs e) {
         interactiveResize = true;
@@ -156,24 +154,20 @@ sealed class HotspotForm : Form
     }
 
     protected override void OnResize(EventArgs e) {
-        if (interactiveResize) {
-            if (!resizeTimer.Enabled) SuspendLayout();
-            resizeTimer.Stop();
-            resizeTimer.Start();
+        if (interactiveResize && !resizeSuspended) {
+            resizeSuspended = true;
+            SuspendLayout();
         }
         base.OnResize(e);
     }
 
     protected override void OnResizeEnd(EventArgs e) {
         interactiveResize = false;
-        FlushResize();
+        if (resizeSuspended) {
+            resizeSuspended = false;
+            ResumeLayout(true);
+        }
         base.OnResizeEnd(e);
-    }
-
-    void FlushResize() {
-        if (!resizeTimer.Enabled) return;
-        resizeTimer.Stop();
-        ResumeLayout(true);
     }
 
     bool Running => result.Phase == "running";
@@ -655,7 +649,6 @@ sealed class HotspotForm : Form
             tray.Dispose();
             trayMenu.Dispose();
             refresh.Dispose();
-            resizeTimer.Dispose();
             qr.Image?.Dispose();
             worker?.Dispose();
             // Only the selected page is parented by the window.
