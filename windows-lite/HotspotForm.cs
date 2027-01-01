@@ -51,7 +51,7 @@ sealed class HotspotForm : Form
     readonly Button collect = DesktopStyle.Button("采集诊断", true);
     readonly Button copyJson = DesktopStyle.Button("复制诊断 JSON");
     readonly Timer refresh = new Timer();
-    readonly Timer resizeTimer = new Timer { Interval = 33 };
+    readonly Timer resizeTimer = new Timer { Interval = 100 };
     bool interactiveResize;
     readonly ComboBox closeBehavior = new ComboBox {
         DropDownStyle = ComboBoxStyle.DropDownList, Width = 165, AccessibleName = "点击关闭按钮时"
@@ -147,16 +147,18 @@ sealed class HotspotForm : Form
         Render();
     }
 
-    // Coalesce drag events before DockStyle.Fill propagates the new bounds
-    // through the page. Programmatic resizing and maximization stay synchronous.
+    // Hold the page layout until the pointer pauses or the drag ends, so each
+    // drag event only resizes the frame instead of reflowing the cards.
+    // Programmatic resizing and maximization stay synchronous.
     protected override void OnResizeBegin(EventArgs e) {
         interactiveResize = true;
         base.OnResizeBegin(e);
     }
 
     protected override void OnResize(EventArgs e) {
-        if (interactiveResize && !resizeTimer.Enabled) {
-            SuspendLayout();
+        if (interactiveResize) {
+            if (!resizeTimer.Enabled) SuspendLayout();
+            resizeTimer.Stop();
             resizeTimer.Start();
         }
         base.OnResize(e);
