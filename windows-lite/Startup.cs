@@ -5,6 +5,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 static class Startup
@@ -14,6 +15,27 @@ static class Startup
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool AllowSetForegroundWindow(int processId);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool SetForegroundWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool BringWindowToTop(IntPtr window);
+
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr processId);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool AttachThreadInput(uint thread, uint foregroundThread, [MarshalAs(UnmanagedType.Bool)] bool attach);
+
+    [DllImport("kernel32.dll")]
+    static extern uint GetCurrentThreadId();
 
     [STAThread]
     static void Main(string[] args)
@@ -65,17 +87,42 @@ static class Startup
         }
     }
 
-    static void PresentRestartedWindow(Form window) {
-        if (window.IsDisposed || !window.Visible || window.ContainsFocus) return;
-        window.Activate();
-        if (window.ContainsFocus) return;
+    // UAC starts the elevated process from a service rather than the foreground
+    // process, so Windows keeps the caller in front and can hand focus back to
+    // it once the secure desktop closes. Raise the window until it holds the
+    // foreground for a moment.
+    static async void PresentRestartedWindow(Form window) {
+        IntPtr handle = window.Handle;
+        int held = 0;
+        for (int attempt = 0; attempt < 12; attempt++) {
+            if (attempt > 0) await Task.Delay(100);
+            if (window.IsDisposed || !window.Visible) return;
+            if (GetForegroundWindow() != handle) {
+                held = 0;
+                ForceForeground(window, handle);
+            } else if (++held >= 4) return;
+        }
+    }
 
-        // Bring the window into view once if Windows declines foreground focus.
+    static void ForceForeground(Form window, IntPtr handle) {
+        SetForegroundWindow(handle);
+        if (GetForegroundWindow() == handle) return;
+
+        // Z-order needs no foreground permission, so the window is at least visible
+        // above the caller when Windows declines focus.
         window.TopMost = true;
+        window.TopMost = false;
+
+        // Sharing the foreground thread's input carries its foreground permission.
+        uint current = GetCurrentThreadId();
+        uint owner = GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero);
+        if (owner == 0 || owner == current) return;
+        AttachThreadInput(current, owner, true);
         try {
-            window.Activate();
+            BringWindowToTop(handle);
+            SetForegroundWindow(handle);
         } finally {
-            window.TopMost = false;
+            AttachThreadInput(current, owner, false);
         }
     }
 }
